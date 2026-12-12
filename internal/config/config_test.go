@@ -28,7 +28,7 @@ func settings(t *testing.T, values map[string]string) *koanf.Koanf {
 func validSettings() map[string]string {
 	return map[string]string{
 		"APP_OIDC_ISSUER":        "https://broker.example.com",
-		"APP_OIDC_CLIENTS":       `[{"client_id":"app","client_secret":"secret","redirect_uris":["https://app.example.com/callback"]}]`,
+		"APP_OIDC_CLIENTS":       `[{"client_id":"app","client_secret":"client-secret-of-at-least-32-chars","redirect_uris":["https://app.example.com/callback"]}]`,
 		"APP_PROVIDERS":          `[{"name":"github","client_id":"id","client_secret":"secret","callback_url":"https://broker.example.com/auth/github/callback"}]`,
 		"APP_KEY_ID":             "key-1",
 		"APP_KEY_PRIVATE_BASE64": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0t", // any valid base64 parses
@@ -207,7 +207,9 @@ func TestValidate(t *testing.T) {
 		{"short session secret", func(c *Config) { c.SessionSecret = "secret" }, "APP_SESSION_SECRET"},
 		{"no clients", func(c *Config) { c.Clients = nil }, "at least one client"},
 		{"client ID", func(c *Config) { c.Clients[0].ClientID = "" }, "client_id is required"},
-		{"client secret", func(c *Config) { c.Clients[0].ClientSecret = "" }, "client_secret is required"},
+		{"client secret", func(c *Config) { c.Clients[0].ClientSecret = "" }, "client_secret must be at least 32 characters"},
+		{"short client secret", func(c *Config) { c.Clients[0].ClientSecret = strings.Repeat("s", MinClientSecretLength-1) }, "client_secret must be at least"},
+		{"response type", func(c *Config) { c.Clients[0].ResponseTypes = []string{"code", "token"} }, `response type "token"`},
 		{"duplicate client", func(c *Config) { c.Clients = append(c.Clients, c.Clients[0]) }, "duplicate client_id"},
 		{"no redirect URIs", func(c *Config) { c.Clients[0].RedirectURIs = nil }, "redirect_uris"},
 		{"relative redirect URI", func(c *Config) { c.Clients[0].RedirectURIs = []string{"/callback"} }, "absolute URL"},
@@ -260,6 +262,17 @@ func TestValidate(t *testing.T) {
 			assert.ErrorContains(t, cfg.Validate(), tt.wantErr)
 		})
 	}
+}
+
+func TestClient_AllowsResponseType(t *testing.T) {
+	defaults := Client{}
+	assert.True(t, defaults.AllowsResponseType("code"))
+	assert.False(t, defaults.AllowsResponseType("id_token"), "only code is allowed by default")
+	assert.False(t, defaults.AllowsResponseType("code id_token"))
+
+	hybrid := Client{ResponseTypes: []string{"id_token code"}}
+	assert.True(t, hybrid.AllowsResponseType("code id_token"), "order doesn't matter")
+	assert.False(t, hybrid.AllowsResponseType("code"))
 }
 
 func TestProviderIssuer(t *testing.T) {

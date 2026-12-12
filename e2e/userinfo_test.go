@@ -88,14 +88,24 @@ func TestUserinfo_RejectsInvalidTokens(t *testing.T) {
 	}
 }
 
-func TestUserinfo_RateLimited(t *testing.T) {
+// Like the token endpoint, the userinfo endpoint throttles invalid tokens
+// by IP address but never turns away a valid one.
+func TestUserinfo_InvalidTokensAreThrottled(t *testing.T) {
 	s := testutil.NewServer(t)
+	_, accessToken := signIn(t, s, "github")
 
+	for i := range 101 {
+		resp := userinfo(t, s, "github", accessToken)
+		require.Equal(t, http.StatusOK, resp.StatusCode, "valid request %d", i+1)
+	}
 	for i := range 100 {
 		resp := userinfo(t, s, "github", "invalid")
-		require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "request %d", i+1)
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "invalid request %d", i+1)
 	}
 	resp := userinfo(t, s, "github", "invalid")
 	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
 	assert.NotEmpty(t, resp.Header.Get("Retry-After"))
+
+	resp = userinfo(t, s, "github", accessToken)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
 }

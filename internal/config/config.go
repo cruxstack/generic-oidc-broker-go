@@ -16,8 +16,19 @@ import (
 	"strings"
 )
 
-// MinSessionSecretLength is the minimum length of APP_SESSION_SECRET in bytes.
-const MinSessionSecretLength = 32
+const (
+	// MinSessionSecretLength is the minimum length of APP_SESSION_SECRET in
+	// bytes.
+	MinSessionSecretLength = 32
+	// MinClientSecretLength is the minimum length of a client secret in
+	// bytes. Failed client authentications are throttled but never lock a
+	// client out, so secrets must be too long to guess.
+	MinClientSecretLength = 32
+)
+
+// responseTypes are the response types a client may be allowed, with their
+// values in sorted order.
+var responseTypes = []string{"code", "id_token", "code id_token"}
 
 // Config is the complete broker configuration.
 type Config struct {
@@ -58,6 +69,28 @@ type Client struct {
 	ClientID     string   `json:"client_id"`
 	ClientSecret string   `json:"client_secret"`
 	RedirectURIs []string `json:"redirect_uris"`
+	// ResponseTypes lists the response types the client may request:
+	// "code", "id_token" and "code id_token". It defaults to "code", since
+	// the others send an ID token through the browser.
+	ResponseTypes []string `json:"response_types"`
+}
+
+// AllowsResponseType reports whether the client may request responseType,
+// whose values may be in any order.
+func (c Client) AllowsResponseType(responseType string) bool {
+	allowed := c.ResponseTypes
+	if len(allowed) == 0 {
+		allowed = []string{"code"}
+	}
+	want := sortedValues(responseType)
+	return slices.ContainsFunc(allowed, func(rt string) bool { return sortedValues(rt) == want })
+}
+
+// sortedValues sorts the values of a space-separated parameter.
+func sortedValues(param string) string {
+	values := strings.Fields(param)
+	slices.Sort(values)
+	return strings.Join(values, " ")
 }
 
 // AllowsRedirectURI reports whether uri exactly matches one of the client's
@@ -286,8 +319,13 @@ func (c *Config) validateClients() []error {
 			errs = append(errs, fmt.Errorf("%s: duplicate client_id %q", where, client.ClientID))
 		}
 		seen[client.ClientID] = true
-		if client.ClientSecret == "" {
-			errs = append(errs, fmt.Errorf("%s: client_secret is required", where))
+		if len(client.ClientSecret) < MinClientSecretLength {
+			errs = append(errs, fmt.Errorf("%s: client_secret must be at least %d characters (generate one with: openssl rand -base64 32)", where, MinClientSecretLength))
+		}
+		for _, rt := range client.ResponseTypes {
+			if !slices.Contains(responseTypes, sortedValues(rt)) {
+				errs = append(errs, fmt.Errorf("%s: response type %q must be code, id_token or code id_token", where, rt))
+			}
 		}
 		if len(client.RedirectURIs) == 0 {
 			errs = append(errs, fmt.Errorf("%s: at least one redirect_uris entry is required", where))

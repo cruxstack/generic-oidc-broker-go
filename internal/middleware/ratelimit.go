@@ -10,12 +10,18 @@ import (
 	chimw "github.com/go-chi/chi/v5/middleware"
 )
 
+// maxLimiterKeys bounds how many keys a limiter tracks, so that a client
+// with many addresses can't exhaust memory. Events for keys beyond it are
+// allowed until ended windows are swept.
+const maxLimiterKeys = 10_000
+
 // Limiter is a fixed-window rate limiter: each key may record up to limit
 // events per window. It is safe for concurrent use.
 type Limiter struct {
 	mu        sync.Mutex
 	limit     int
 	window    time.Duration
+	maxKeys   int
 	windows   map[string]*fixedWindow
 	nextSweep time.Time
 	now       func() time.Time
@@ -31,6 +37,7 @@ func NewLimiter(limit int, window time.Duration) *Limiter {
 	return &Limiter{
 		limit:   limit,
 		window:  window,
+		maxKeys: maxLimiterKeys,
 		windows: map[string]*fixedWindow{},
 		now:     time.Now,
 	}
@@ -38,11 +45,16 @@ func NewLimiter(limit int, window time.Duration) *Limiter {
 
 // Allow records an event for key and reports whether it is within the limit.
 // When it is not, retryAfter is the time until the key's window resets.
+// Calling it only for failures, such as failed logins, limits failures
+// without ever blocking a client that succeeds.
 func (l *Limiter) Allow(key string) (ok bool, retryAfter time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	w := l.current(key)
+	if w == nil {
+		return true, 0
+	}
 	if w.count >= l.limit {
 		return false, l.untilReset(w)
 	}
@@ -50,33 +62,16 @@ func (l *Limiter) Allow(key string) (ok bool, retryAfter time.Duration) {
 	return true, 0
 }
 
-// Blocked reports whether key has used up its limit, without recording an
-// event. It pairs with Record to count only failures, such as failed logins.
-func (l *Limiter) Blocked(key string) (blocked bool, retryAfter time.Duration) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	w := l.current(key)
-	if w.count >= l.limit {
-		return true, l.untilReset(w)
-	}
-	return false, 0
-}
-
-// Record records an event for key.
-func (l *Limiter) Record(key string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	l.current(key).count++
-}
-
 // current returns key's window, starting a new one if the last has ended.
+// It returns nil when key is new and the limiter is tracking maxKeys keys.
 // The caller must hold l.mu.
 func (l *Limiter) current(key string) *fixedWindow {
 	now := l.now()
 	l.sweep(now)
 	w, ok := l.windows[key]
+	if !ok && len(l.windows) >= l.maxKeys {
+		return nil
+	}
 	if !ok || now.Sub(w.start) >= l.window {
 		w = &fixedWindow{start: now}
 		l.windows[key] = w

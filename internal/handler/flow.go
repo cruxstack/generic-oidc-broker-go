@@ -13,16 +13,19 @@ import (
 
 const (
 	flowCookieName = "oidc_broker_flow"
+	// secureFlowCookieName is the cookie's name over HTTPS. Browsers only
+	// accept a __Host- cookie from the host itself, so a sibling subdomain
+	// can't plant a sign-in in the user's browser.
+	secureFlowCookieName = "__Host-" + flowCookieName
 	// flowTTL is how long a user has to finish signing in at the provider.
 	flowTTL = 10 * time.Minute
 	// maxPendingFlows bounds how many sign-ins one browser can have in
 	// progress at once, for example in several tabs. The oldest is dropped
-	// first. Fewer are kept when their requests are too large to fit in
-	// maxFlowCookieValueLength together.
+	// first. Fewer are kept when their requests are too large to fit in the
+	// cookie together.
 	maxPendingFlows = 3
-	// maxFlowCookieValueLength keeps the cookie within browsers' limit of
-	// 4096 bytes for a cookie's name and value.
-	maxFlowCookieValueLength = 4096 - len(flowCookieName) - len("=")
+	// maxCookieLength is browsers' limit for a cookie's name and value.
+	maxCookieLength = 4096
 )
 
 // errFlowTooLarge means an authorization request does not fit in the flow
@@ -34,6 +37,7 @@ var errFlowTooLarge = errors.New("the authorization request is too large for the
 // keyed by the state parameter sent to the provider, so a callback can only
 // complete a sign-in started in the same browser.
 type flowCookie struct {
+	name   string
 	codec  *securecookie.SecureCookie
 	secure bool
 	now    func() time.Time
@@ -53,11 +57,20 @@ func newFlowCookie(secret string, secure bool) (*flowCookie, error) {
 	}
 	codec := securecookie.New(hashKey, blockKey).
 		MaxAge(int(flowTTL.Seconds())).
-		// save and load enforce maxFlowCookieValueLength instead, so that add
-		// can make room by dropping older sign-ins.
+		// save and load enforce maxValueLength instead, so that add can make
+		// room by dropping older sign-ins.
 		MaxLength(0).
 		SetSerializer(securecookie.JSONEncoder{})
-	return &flowCookie{codec: codec, secure: secure, now: time.Now}, nil
+	name := flowCookieName
+	if secure {
+		name = secureFlowCookieName
+	}
+	return &flowCookie{name: name, codec: codec, secure: secure, now: time.Now}, nil
+}
+
+// maxValueLength is the longest cookie value browsers accept.
+func (f *flowCookie) maxValueLength() int {
+	return maxCookieLength - len(f.name) - len("=")
 }
 
 // add stores req under state. Older requests are dropped, oldest first, to
@@ -97,9 +110,9 @@ func (f *flowCookie) take(w http.ResponseWriter, r *http.Request, state string) 
 // expired or tampered cookie yields none.
 func (f *flowCookie) load(r *http.Request) pendingFlows {
 	flows := pendingFlows{}
-	cookie, err := r.Cookie(flowCookieName)
-	if err != nil || len(cookie.Value) > maxFlowCookieValueLength ||
-		f.codec.Decode(flowCookieName, cookie.Value, &flows) != nil {
+	cookie, err := r.Cookie(f.name)
+	if err != nil || len(cookie.Value) > f.maxValueLength() ||
+		f.codec.Decode(f.name, cookie.Value, &flows) != nil {
 		return pendingFlows{}
 	}
 	for state, req := range flows {
@@ -114,7 +127,7 @@ func (f *flowCookie) load(r *http.Request) pendingFlows {
 // not fit, it returns errFlowTooLarge and writes nothing.
 func (f *flowCookie) save(w http.ResponseWriter, flows pendingFlows) error {
 	cookie := &http.Cookie{
-		Name:     flowCookieName,
+		Name:     f.name,
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   f.secure,
@@ -125,11 +138,11 @@ func (f *flowCookie) save(w http.ResponseWriter, flows pendingFlows) error {
 	if len(flows) == 0 {
 		cookie.MaxAge = -1
 	} else {
-		value, err := f.codec.Encode(flowCookieName, flows)
+		value, err := f.codec.Encode(f.name, flows)
 		if err != nil {
 			return fmt.Errorf("encoding sign-in cookie: %w", err)
 		}
-		if len(value) > maxFlowCookieValueLength {
+		if len(value) > f.maxValueLength() {
 			return errFlowTooLarge
 		}
 		cookie.Value = value

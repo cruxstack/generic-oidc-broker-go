@@ -13,6 +13,10 @@ import (
 	"github.com/cruxstack/generic-oidc-broker/internal/token"
 )
 
+// maxTokenRequestBytes bounds the token request body, which is otherwise
+// buffered up to 10 MB.
+const maxTokenRequestBytes = 64 << 10
+
 // tokenResponse is a successful token response (RFC 6749 §5.1).
 type tokenResponse struct {
 	AccessToken string `json:"access_token"`
@@ -33,7 +37,12 @@ type tokenErrorResponse struct {
 // authorization_code grant is supported.
 func (h *Handler) Token(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	r.Body = http.MaxBytesReader(w, r.Body, maxTokenRequestBytes)
 	if err := r.ParseForm(); err != nil {
+		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+			h.tokenError(w, http.StatusRequestEntityTooLarge, "invalid_request", "request body is too large")
+			return
+		}
 		h.tokenError(w, http.StatusBadRequest, "invalid_request", "malformed request body")
 		return
 	}
@@ -84,17 +93,12 @@ func (h *Handler) Token(w http.ResponseWriter, r *http.Request) {
 }
 
 // authenticateTokenRequest authenticates the client making a token request.
-// On failure it writes the error response and returns false. Clients that
-// fail repeatedly are locked out by IP address rather than client ID, so
-// that an attacker can't lock out a legitimate client.
+// On failure it writes the error response and returns false. Failures are
+// limited by IP address rather than client ID, so that an attacker can't
+// lock out a legitimate client, and a client with valid credentials is never
+// rejected, so that one sharing its IP address with an attacker isn't
+// either. Client secrets are long enough that guessing one is hopeless.
 func (h *Handler) authenticateTokenRequest(w http.ResponseWriter, r *http.Request) (config.Client, bool) {
-	ipKey := middleware.ClientKey(r)
-	if blocked, retryAfter := h.authFailures.Blocked(ipKey); blocked {
-		middleware.SetRetryAfter(w, retryAfter)
-		h.tokenError(w, http.StatusTooManyRequests, "invalid_client", "too many failed client authentications; try again later")
-		return config.Client{}, false
-	}
-
 	creds, err := readClientCredentials(r)
 	if err != nil && !errors.Is(err, errNoClientAuth) {
 		h.tokenError(w, http.StatusBadRequest, "invalid_request", err.Error())
@@ -102,7 +106,11 @@ func (h *Handler) authenticateTokenRequest(w http.ResponseWriter, r *http.Reques
 	}
 	client, ok := h.authenticateClient(creds)
 	if err != nil || !ok {
-		h.authFailures.Record(ipKey)
+		if allowed, retryAfter := h.authFailures.Allow(middleware.ClientKey(r)); !allowed {
+			middleware.SetRetryAfter(w, retryAfter)
+			h.tokenError(w, http.StatusTooManyRequests, "invalid_client", "too many failed client authentications; try again later")
+			return config.Client{}, false
+		}
 		if creds.basic {
 			w.Header().Set("WWW-Authenticate", `Basic realm="oidc-broker"`)
 		}

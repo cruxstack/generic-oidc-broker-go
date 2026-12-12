@@ -23,9 +23,12 @@ var facebookKind = kind{
 		TokenURL:  "https://graph.facebook.com/v27.0/oauth/access_token",
 		AuthStyle: oauth2.AuthStyleInParams,
 	},
-	userURL:   "https://graph.facebook.com/v27.0/me",
-	scopes:    []string{"public_profile", "email"},
-	fetchUser: fetchFacebookUser,
+	userURL: "https://graph.facebook.com/v27.0/me",
+	scopes:  []string{"public_profile", "email"},
+	pkce:    true,
+	// https://developers.facebook.com/docs/facebook-login/guides/advanced/re-authentication
+	reauthenticate: map[string]string{"auth_type": "reauthenticate"},
+	fetchUser:      fetchFacebookUser,
 }
 
 func fetchFacebookUser(ctx context.Context, a access, userURL string) (*user, error) {

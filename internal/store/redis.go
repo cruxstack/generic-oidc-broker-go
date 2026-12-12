@@ -2,6 +2,10 @@ package store
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -14,14 +18,21 @@ import (
 )
 
 // Redis keeps authorization codes in Redis, so any broker instance can
-// redeem a code issued by another. It requires Redis 6.2 or later (GETDEL).
+// redeem a code issued by another. Codes are encrypted with a key derived
+// from secret, so that others with access to Redis can neither read users'
+// profiles nor forge codes. It requires Redis 6.2 or later (GETDEL).
 type Redis struct {
 	client *redis.Client
 	prefix string
+	sealer *sealer
 }
 
 // NewRedis connects to Redis and verifies the connection.
-func NewRedis(ctx context.Context, cfg config.Redis, keyPrefix string) (*Redis, error) {
+func NewRedis(ctx context.Context, cfg config.Redis, keyPrefix, secret string) (*Redis, error) {
+	sealer, err := newSealer(secret)
+	if err != nil {
+		return nil, err
+	}
 	opts := &redis.Options{
 		Addr:         cfg.Addr(),
 		Username:     cfg.Username,
@@ -42,15 +53,16 @@ func NewRedis(ctx context.Context, cfg config.Redis, keyPrefix string) (*Redis, 
 		_ = client.Close()
 		return nil, fmt.Errorf("connecting to Redis at %s: %w", cfg.Addr(), err)
 	}
-	return &Redis{client: client, prefix: keyPrefix}, nil
+	return &Redis{client: client, prefix: keyPrefix, sealer: sealer}, nil
 }
 
 // Save stores data under code for AuthCodeTTL.
 func (s *Redis) Save(ctx context.Context, code string, data AuthCode) error {
-	value, err := json.Marshal(data)
+	plaintext, err := json.Marshal(data)
 	if err != nil {
 		return fmt.Errorf("encoding authorization code: %w", err)
 	}
+	value := s.sealer.seal(code, plaintext)
 	if err := s.client.Set(ctx, s.prefix+code, value, AuthCodeTTL).Err(); err != nil {
 		return fmt.Errorf("storing authorization code: %w", err)
 	}
@@ -66,14 +78,59 @@ func (s *Redis) Consume(ctx context.Context, code string) (AuthCode, error) {
 	if err != nil {
 		return AuthCode{}, fmt.Errorf("reading authorization code: %w", err)
 	}
+	plaintext, err := s.sealer.open(code, value)
+	if err != nil {
+		return AuthCode{}, fmt.Errorf("decrypting authorization code: %w", err)
+	}
 	var data AuthCode
-	if err := json.Unmarshal(value, &data); err != nil {
+	if err := json.Unmarshal(plaintext, &data); err != nil {
 		return AuthCode{}, fmt.Errorf("decoding authorization code: %w", err)
 	}
 	return data, nil
 }
 
+// UseState records state as used for ttl and reports whether it was unused.
+func (s *Redis) UseState(ctx context.Context, state string, ttl time.Duration) (bool, error) {
+	unused, err := s.client.SetNX(ctx, s.prefix+"state:"+state, 1, ttl).Result()
+	if err != nil {
+		return false, fmt.Errorf("recording sign-in state: %w", err)
+	}
+	return unused, nil
+}
+
 // Close closes the Redis connection.
 func (s *Redis) Close() error {
 	return s.client.Close()
+}
+
+// sealer encrypts and authenticates stored values.
+type sealer struct {
+	aead cipher.AEAD
+}
+
+func newSealer(secret string) (*sealer, error) {
+	key, err := hkdf.Key(sha256.New, []byte(secret), nil, "oidc-broker authorization codes", 32)
+	if err != nil {
+		return nil, fmt.Errorf("deriving authorization code key: %w", err)
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, fmt.Errorf("creating authorization code cipher: %w", err)
+	}
+	aead, err := cipher.NewGCMWithRandomNonce(block)
+	if err != nil {
+		return nil, fmt.Errorf("creating authorization code cipher: %w", err)
+	}
+	return &sealer{aead: aead}, nil
+}
+
+// seal encrypts plaintext and binds it to name, so that it can't be moved
+// to another key.
+func (s *sealer) seal(name string, plaintext []byte) []byte {
+	return s.aead.Seal(nil, nil, plaintext, []byte(name))
+}
+
+// open decrypts a value sealed for name.
+func (s *sealer) open(name string, sealed []byte) ([]byte, error) {
+	return s.aead.Open(nil, nil, sealed, []byte(name))
 }

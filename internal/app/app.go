@@ -25,8 +25,11 @@ const (
 	// providerRequestTimeout bounds each request to an upstream provider.
 	providerRequestTimeout = 10 * time.Second
 
-	userinfoRateLimit       = 100
-	userinfoRateLimitWindow = 15 * time.Minute
+	// signInRateLimit bounds authorization requests, and separately
+	// provider callbacks, per client IP. Each callback makes requests to
+	// the upstream provider with the broker's credentials.
+	signInRateLimit       = 30
+	signInRateLimitWindow = time.Minute
 )
 
 // App is an assembled broker.
@@ -76,13 +79,13 @@ func newAuthCodeStore(ctx context.Context, cfg *config.Config) (store.AuthCodes,
 	if !cfg.AuthCodeStore.UseRedis {
 		return store.NewMemory(), nil
 	}
-	return store.NewRedis(ctx, cfg.Redis, cfg.AuthCodeStore.RedisKeyPrefix)
+	return store.NewRedis(ctx, cfg.Redis, cfg.AuthCodeStore.RedisKeyPrefix, cfg.SessionSecret)
 }
 
 func newRouter(cfg *config.Config, h *handler.Handler, logger *slog.Logger) http.Handler {
 	r := chi.NewRouter()
 	r.Use(
-		chimw.RequestID,
+		middleware.RequestID,
 		clientIPMiddleware(cfg.ClientIP),
 		middleware.RequestLogger(logger),
 		chimw.Recoverer,
@@ -91,17 +94,18 @@ func newRouter(cfg *config.Config, h *handler.Handler, logger *slog.Logger) http
 
 	r.Get("/health", h.Health)
 
-	userinfoLimit := middleware.RateLimitByIP(middleware.NewLimiter(userinfoRateLimit, userinfoRateLimitWindow))
+	authorizeLimit := middleware.RateLimitByIP(middleware.NewLimiter(signInRateLimit, signInRateLimitWindow))
+	callbackLimit := middleware.RateLimitByIP(middleware.NewLimiter(signInRateLimit, signInRateLimitWindow))
 	r.Route("/providers/{provider}", func(r chi.Router) {
 		r.Use(h.WithProvider)
 		r.Get("/.well-known/openid-configuration", h.Discovery)
 		r.Get("/.well-known/jwks.json", h.JWKS)
-		r.Get("/authorize", h.Authorize)
+		r.With(authorizeLimit).Get("/authorize", h.Authorize)
 		r.Post("/token", h.Token)
-		r.With(userinfoLimit).Get("/userinfo", h.Userinfo)
-		r.With(userinfoLimit).Post("/userinfo", h.Userinfo)
+		r.Get("/userinfo", h.Userinfo)
+		r.Post("/userinfo", h.Userinfo)
 	})
-	r.With(h.WithProvider).Get("/auth/{provider}/callback", h.Callback)
+	r.With(callbackLimit, h.WithProvider).Get("/auth/{provider}/callback", h.Callback)
 
 	if cfg.Debug.Enabled {
 		r.Get("/debug/login", h.DebugLogin)

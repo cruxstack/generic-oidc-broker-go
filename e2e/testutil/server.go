@@ -30,7 +30,7 @@ import (
 // The OIDC client registered with every test broker.
 const (
 	ClientID     = "test-client"
-	ClientSecret = "test-secret"
+	ClientSecret = "test-secret-of-at-least-32-chars"
 )
 
 // Server is a running broker whose providers are all backed by one mock
@@ -62,9 +62,10 @@ func NewServer(t testing.TB, opts ...Option) *Server {
 		Port:   3000,
 		Issuer: base,
 		Clients: []config.Client{{
-			ClientID:     ClientID,
-			ClientSecret: ClientSecret,
-			RedirectURIs: []string{base + "/callback", base + "/debug/callback"},
+			ClientID:      ClientID,
+			ClientSecret:  ClientSecret,
+			RedirectURIs:  []string{base + "/callback", base + "/debug/callback"},
+			ResponseTypes: []string{"code", "id_token", "code id_token"},
 		}},
 		Providers: []config.Provider{
 			mockProviderConfig("twitter", "twitter", base, mock.URL),

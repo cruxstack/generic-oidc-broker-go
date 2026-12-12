@@ -189,6 +189,9 @@ func TestToken_PKCE(t *testing.T) {
 	}
 }
 
+// Amazon Cognito calls the token endpoint from a few IP addresses shared by
+// every user pool, including an attacker's. Failures from an IP address are
+// throttled, but a client with valid credentials is never turned away.
 func TestToken_RepeatedAuthenticationFailuresAreThrottled(t *testing.T) {
 	s := testutil.NewServer(t)
 	bad := s.TokenForm("unused")
@@ -198,8 +201,19 @@ func TestToken_RepeatedAuthenticationFailuresAreThrottled(t *testing.T) {
 		resp, _ := s.RequestToken(t, "github", bad)
 		require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	}
-
-	resp, body := s.RequestToken(t, "github", s.TokenForm(newCode(t, s, "github", s.AuthParams())))
+	resp, body := s.RequestToken(t, "github", bad)
 	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode, body)
 	assert.NotEmpty(t, resp.Header.Get("Retry-After"))
+
+	resp, body = s.RequestToken(t, "github", s.TokenForm(newCode(t, s, "github", s.AuthParams())))
+	assert.Equal(t, http.StatusOK, resp.StatusCode, body)
+}
+
+func TestToken_OversizedRequest(t *testing.T) {
+	s := testutil.NewServer(t)
+	form := s.TokenForm("unused")
+	form.Set("padding", strings.Repeat("a", 64<<10))
+
+	resp, body := s.RequestToken(t, "github", form)
+	assert.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode, body)
 }

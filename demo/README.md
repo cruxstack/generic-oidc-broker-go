@@ -41,7 +41,7 @@ reported as verified, as with the real APIs.
 
 `docker-compose.yml` configures:
 
-- the OIDC client `demo-client` / `demo-secret`, allowed to redirect to
+- the OIDC client `demo-client` / `demo-client-secret-not-for-production`, allowed to redirect to
   `http://localhost:3000/debug/callback`
 - a signing key generated on first start and kept in the `keys` volume
 - in-memory authorization codes, so no Redis is needed
