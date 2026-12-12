@@ -42,6 +42,10 @@ func TestCodeFlow(t *testing.T) {
 			"sub": "1001", "name": "Alice Demo", "preferred_username": "alice_demo",
 			"picture": "https://example.com/avatars/alice.png",
 		}},
+		{"facebook", "1001", map[string]any{
+			"sub": "facebook:business-1001", "name": "Alice Demo",
+			"picture": "https://example.com/avatars/alice.png", "email": "alice@example.com", "email_verified": false,
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.provider+"/"+tt.user, func(t *testing.T) {
@@ -63,6 +67,30 @@ func TestCodeFlow(t *testing.T) {
 			resp := userinfo(t, s, tt.provider, accessToken)
 			require.Equal(t, http.StatusOK, resp.StatusCode)
 			assert.Equal(t, tt.want, resp.claims)
+		})
+	}
+}
+
+// A user has the same subject whichever app they sign in with, even though
+// Facebook identifies them to each app by a different ID. The mock provider
+// only redeems a code for the app it was issued to, so each sign-in is also
+// completed by the app that started it.
+func TestCodeFlow_AppsShareSubjects(t *testing.T) {
+	s := testutil.NewServer(t)
+
+	for provider, want := range map[string]string{
+		"google-apps": "google-apps:1002",
+		"facebook":    "facebook:business-1002",
+	} {
+		t.Run(provider, func(t *testing.T) {
+			for _, app := range []string{"alpha", "beta"} {
+				params := s.AuthParams()
+				params.Set("login_hint", app)
+				redirect := testutil.NewBrowser(t).Login(s, provider, params, "1002")
+
+				idToken, _ := s.RedeemCode(t, provider, redirect.Query().Get("code"))
+				assert.Equal(t, want, s.VerifyIDToken(t, provider, idToken)["sub"], "app %s", app)
+			}
 		})
 	}
 }

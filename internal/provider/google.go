@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"net/http"
 
 	"golang.org/x/oauth2"
 )
@@ -19,10 +18,11 @@ var googleKind = kind{
 	userURL:   "https://openidconnect.googleapis.com/v1/userinfo",
 	scopes:    []string{"openid", "profile", "email"},
 	pkce:      true,
+	prompts:   []string{"none", "consent", "select_account"},
 	fetchUser: fetchGoogleUser,
 }
 
-func fetchGoogleUser(ctx context.Context, client *http.Client, userURL string) (*user, error) {
+func fetchGoogleUser(ctx context.Context, a access, userURL string) (*user, error) {
 	var info struct {
 		Sub           string `json:"sub"`
 		Name          string `json:"name"`
@@ -30,7 +30,7 @@ func fetchGoogleUser(ctx context.Context, client *http.Client, userURL string) (
 		EmailVerified bool   `json:"email_verified"`
 		Picture       string `json:"picture"`
 	}
-	if err := getJSON(ctx, client, userURL, nil, &info); err != nil {
+	if err := getJSON(ctx, a.client, userURL, nil, &info); err != nil {
 		return nil, err
 	}
 	return &user{

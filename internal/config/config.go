@@ -70,12 +70,19 @@ func (c Client) AllowsRedirectURI(uri string) bool {
 type Provider struct {
 	// Name identifies the provider in URLs, for example "google-app1".
 	Name string `json:"name"`
-	// Type selects the implementation: "twitter", "github" or "google".
-	// It defaults to Name.
+	// Type selects the implementation: "twitter", "github", "google" or
+	// "facebook". It defaults to Name.
 	Type         string `json:"type"`
 	ClientID     string `json:"client_id"`
 	ClientSecret string `json:"client_secret"`
 	CallbackURL  string `json:"callback_url"`
+
+	// Apps replaces ClientID and ClientSecret when users sign in through
+	// several OAuth apps of one provider, such as one per brand. The apps
+	// share the provider's issuer, callback URL and subjects. An
+	// authorization request selects one by name with login_hint; the first
+	// is the default.
+	Apps []App `json:"apps"`
 
 	// AuthURL, TokenURL, UserURL and Scopes override the type's defaults.
 	AuthURL  string   `json:"auth_url"`
@@ -86,6 +93,14 @@ type Provider struct {
 	// PrefixSubject controls whether the sub claim is "name:id" (the
 	// default) or just the provider's user ID.
 	PrefixSubject *bool `json:"prefix_subject"`
+}
+
+// App is one of a provider's OAuth apps.
+type App struct {
+	// Name is the login_hint value that selects the app.
+	Name         string `json:"name"`
+	ClientID     string `json:"client_id"`
+	ClientSecret string `json:"client_secret"`
 }
 
 // SubjectPrefixed reports whether subjects are prefixed with the provider
@@ -177,6 +192,13 @@ func (c *Config) LogValue() slog.Value {
 	providers := make([]string, len(c.Providers))
 	for i, p := range c.Providers {
 		providers[i] = p.Name + " (" + p.Type + ")"
+		if len(p.Apps) > 0 {
+			apps := make([]string, len(p.Apps))
+			for j, app := range p.Apps {
+				apps[j] = app.Name
+			}
+			providers[i] = p.Name + " (" + p.Type + ": " + strings.Join(apps, ", ") + ")"
+		}
 	}
 	return slog.GroupValue(
 		slog.Int("port", c.Port),
@@ -191,7 +213,11 @@ func (c *Config) LogValue() slog.Value {
 	)
 }
 
-var providerNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+var (
+	providerNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	// App names are bounded because they are kept in the sign-in cookie.
+	appNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,32}$`)
+)
 
 // Validate reports every configuration problem it finds.
 func (c *Config) Validate() error {
@@ -293,9 +319,13 @@ func (c *Config) validateProviders() []error {
 		if p.Type == "" {
 			errs = append(errs, fmt.Errorf("%s: type is required", where))
 		}
-		if p.ClientID == "" || p.ClientSecret == "" {
+		switch {
+		case len(p.Apps) == 0 && (p.ClientID == "" || p.ClientSecret == ""):
 			errs = append(errs, fmt.Errorf("%s: client_id and client_secret are required", where))
+		case len(p.Apps) > 0 && (p.ClientID != "" || p.ClientSecret != ""):
+			errs = append(errs, fmt.Errorf("%s: set either client_id and client_secret or apps, not both", where))
 		}
+		errs = append(errs, validateApps(where, p.Apps)...)
 		if err := validateAbsoluteURL(p.CallbackURL); err != nil {
 			errs = append(errs, fmt.Errorf("%s: callback_url: %w", where, err))
 		}
@@ -308,6 +338,25 @@ func (c *Config) validateProviders() []error {
 			if err := validateAbsoluteURL(override.value); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %s: %w", where, override.field, err))
 			}
+		}
+	}
+	return errs
+}
+
+func validateApps(provider string, apps []App) []error {
+	var errs []error
+	seen := map[string]bool{}
+	for i, app := range apps {
+		where := fmt.Sprintf("%s.apps[%d]", provider, i)
+		switch {
+		case !appNamePattern.MatchString(app.Name):
+			errs = append(errs, fmt.Errorf("%s: name %q must be 1 to 32 letters, digits, '.', '-' and '_'", where, app.Name))
+		case seen[app.Name]:
+			errs = append(errs, fmt.Errorf("%s: duplicate name %q", where, app.Name))
+		}
+		seen[app.Name] = true
+		if app.ClientID == "" || app.ClientSecret == "" {
+			errs = append(errs, fmt.Errorf("%s: client_id and client_secret are required", where))
 		}
 	}
 	return errs

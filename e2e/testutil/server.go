@@ -34,8 +34,9 @@ const (
 )
 
 // Server is a running broker whose providers are all backed by one mock
-// provider. Its providers are "twitter", "github", "google" and
-// "twitter-raw", a Twitter provider with unprefixed subjects.
+// provider. Its providers are "twitter", "github", "google", "twitter-raw",
+// a Twitter provider with unprefixed subjects, and "google-apps" and
+// "facebook", which each have the apps "alpha" (the default) and "beta".
 type Server struct {
 	// URL is the broker's base URL, which is also its issuer.
 	URL    string
@@ -70,6 +71,8 @@ func NewServer(t testing.TB, opts ...Option) *Server {
 			mockProviderConfig("github", "github", base, mock.URL),
 			mockProviderConfig("google", "google", base, mock.URL),
 			mockProviderConfig("twitter-raw", "twitter", base, mock.URL),
+			withApps(mockProviderConfig("google-apps", "google", base, mock.URL), "alpha", "beta"),
+			withApps(mockProviderConfig("facebook", "facebook", base, mock.URL), "alpha", "beta"),
 		},
 		SigningKeyID:  "test-key",
 		SigningKeyPEM: signingKeyPEM(t),
@@ -100,9 +103,10 @@ func NewServer(t testing.TB, opts ...Option) *Server {
 // mockProviderConfig configures provider name of type kind to use the mock.
 func mockProviderConfig(name, kind, base, mockURL string) config.Provider {
 	userPath := map[string]string{
-		"twitter": "/twitter/user",
-		"github":  "/github/user",
-		"google":  "/google/userinfo",
+		"twitter":  "/twitter/user",
+		"github":   "/github/user",
+		"google":   "/google/userinfo",
+		"facebook": "/facebook/me",
 	}[kind]
 	return config.Provider{
 		Name:         name,
@@ -114,6 +118,16 @@ func mockProviderConfig(name, kind, base, mockURL string) config.Provider {
 		TokenURL:     mockURL + "/" + kind + "/token",
 		UserURL:      mockURL + userPath,
 	}
+}
+
+// withApps replaces a provider's client with apps whose client IDs are
+// "{app}-client".
+func withApps(p config.Provider, names ...string) config.Provider {
+	p.ClientID, p.ClientSecret = "", ""
+	for _, name := range names {
+		p.Apps = append(p.Apps, config.App{Name: name, ClientID: name + "-client", ClientSecret: name + "-secret"})
+	}
+	return p
 }
 
 // signingKeyPEM returns an RSA key shared by all tests, since generating one

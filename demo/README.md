@@ -1,8 +1,8 @@
 # Offline demo
 
-Runs the broker with Twitter/X, GitHub and Google providers that are all backed
-by a local mock provider, so the whole sign-in flow works without accounts at
-those providers.
+Runs the broker with Twitter/X, GitHub, Google and Facebook providers that are
+all backed by a local mock provider, so the whole sign-in flow works without
+accounts at those providers.
 
 ## Start
 
@@ -23,7 +23,8 @@ response, and the raw tokens.
 | Mock provider | <http://localhost:9999>                                                 |
 
 Every provider is its own issuer at `http://localhost:3000/providers/{name}`,
-with `twitter`, `github` and `google` configured.
+with `twitter`, `github`, `google` and `facebook` configured. `facebook` has
+two apps, `shop` and `blog`, which give a test account the same `sub`.
 
 ## Test accounts
 
@@ -33,7 +34,8 @@ with `twitter`, `github` and `google` configured.
 | Bob Tester  | bob_test     | bob@example.com     | Yes            |
 | Charlie Dev | charlie_dev  | charlie@example.com | No             |
 
-Twitter/X profiles have no email address, as with the real API.
+Twitter/X profiles have no email address, and Facebook emails are never
+reported as verified, as with the real APIs.
 
 ## Configuration
 

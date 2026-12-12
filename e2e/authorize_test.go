@@ -45,6 +45,70 @@ func TestAuthorize_RedirectsToProvider(t *testing.T) {
 	}
 }
 
+// For a provider with several apps, login_hint names the app to sign in
+// with. Any other value gets the default app.
+func TestAuthorize_SelectsAppByLoginHint(t *testing.T) {
+	s := testutil.NewServer(t)
+
+	tests := map[string]string{
+		"":                "alpha-client",
+		"alpha":           "alpha-client",
+		"beta":            "beta-client",
+		"BETA":            "alpha-client",
+		"ada@example.com": "alpha-client",
+	}
+	for hint, wantClientID := range tests {
+		t.Run(hint, func(t *testing.T) {
+			params := s.AuthParams()
+			if hint != "" {
+				params.Set("login_hint", hint)
+			}
+			resp := testutil.NewBrowser(t).Authorize(s, "google-apps", params)
+			require.Equal(t, http.StatusFound, resp.StatusCode, resp.Text)
+
+			query := resp.Location().Query()
+			assert.Equal(t, wantClientID, query.Get("client_id"))
+			assert.Equal(t, s.URL+"/auth/google-apps/callback", query.Get("redirect_uri"))
+			assert.False(t, query.Has("login_hint"), "login_hint is not passed on to the provider")
+		})
+	}
+}
+
+// A provider with a single client ignores login_hint.
+func TestAuthorize_LoginHintWithoutApps(t *testing.T) {
+	s := testutil.NewServer(t)
+	params := s.AuthParams()
+	params.Set("login_hint", "alpha")
+
+	resp := testutil.NewBrowser(t).Authorize(s, "google", params)
+	require.Equal(t, http.StatusFound, resp.StatusCode, resp.Text)
+	assert.Equal(t, "google-client", resp.Location().Query().Get("client_id"))
+}
+
+// Amazon Cognito passes its clients' prompt on to the broker. The broker
+// passes on the values the provider accepts.
+func TestAuthorize_PassesPromptToProvider(t *testing.T) {
+	s := testutil.NewServer(t)
+
+	tests := []struct{ provider, prompt, want string }{
+		{"google", "select_account", "select_account"},
+		{"google-apps", "login select_account", "select_account"},
+		{"google", "", ""},
+		{"github", "select_account", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.provider+"/"+tt.prompt, func(t *testing.T) {
+			params := s.AuthParams()
+			if tt.prompt != "" {
+				params.Set("prompt", tt.prompt)
+			}
+			resp := testutil.NewBrowser(t).Authorize(s, tt.provider, params)
+			require.Equal(t, http.StatusFound, resp.StatusCode, resp.Text)
+			assert.Equal(t, tt.want, resp.Location().Query().Get("prompt"))
+		})
+	}
+}
+
 func TestAuthorize_UnknownProvider(t *testing.T) {
 	s := testutil.NewServer(t)
 

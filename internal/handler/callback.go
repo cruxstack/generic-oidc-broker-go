@@ -43,16 +43,25 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if providerErr := query.Get("error"); providerErr != "" {
-		h.logger.Info("sign-in did not complete at the provider", "provider", p.Name(), "error", providerErr)
+		h.logger.Info("sign-in did not complete at the provider", "provider", p.Name(), "app", req.App, "error", providerErr)
 		reply.sendError(w, r, clientErrorFor(providerErr), "sign-in with the identity provider did not complete")
+		return
+	}
+
+	// The provider's apps may have been reconfigured since the sign-in
+	// started. Only the app that started it can redeem the provider's code.
+	app := p.App(req.App)
+	if app == nil {
+		h.logger.Error("sign-in was started with an app that is no longer configured", "provider", p.Name(), "app", req.App)
+		reply.sendError(w, r, "server_error", "could not sign in with the identity provider")
 		return
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), upstreamTimeout)
 	defer cancel()
-	identity, err := p.Authenticate(ctx, query.Get("code"), req.ProviderVerifier)
+	identity, err := app.Authenticate(ctx, query.Get("code"), req.ProviderVerifier)
 	if err != nil {
-		h.logger.Error("provider sign-in failed", "provider", p.Name(), "error", err)
+		h.logger.Error("provider sign-in failed", "provider", p.Name(), "app", app.Name(), "error", err)
 		reply.sendError(w, r, "server_error", "could not sign in with the identity provider")
 		return
 	}
@@ -111,7 +120,9 @@ func (h *Handler) authorizationResponse(ctx context.Context, req authorizationRe
 // not the client's, so they become server_error.
 func clientErrorFor(providerErr string) string {
 	switch providerErr {
-	case "access_denied", "temporarily_unavailable":
+	case "access_denied", "temporarily_unavailable",
+		// A provider's answers to the client's prompt=none (OIDC Core §3.1.2.6).
+		"interaction_required", "login_required", "account_selection_required", "consent_required":
 		return providerErr
 	default:
 		return "server_error"
