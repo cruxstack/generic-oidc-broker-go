@@ -217,7 +217,7 @@ func TestAuthenticate_TokenEndpointError(t *testing.T) {
 
 func TestAuthCodeURL(t *testing.T) {
 	upstream := fakeUpstream(t, nil)
-	tests := map[string]bool{"twitter": true, "github": false, "google": true, "facebook": false}
+	tests := map[string]bool{"twitter": true, "github": true, "google": true, "facebook": true}
 	for kind, pkce := range tests {
 		t.Run(kind, func(t *testing.T) {
 			p := newTestProvider(t, kind, "/user", upstream, true)
@@ -252,6 +252,25 @@ func TestAuthCodeURL_Prompt(t *testing.T) {
 			u, err := url.Parse(p.App("").AuthCodeURL("the-state", "the-verifier", tt.prompt))
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, u.Query().Get("prompt"))
+		})
+	}
+}
+
+// prompt=login asks providers that support it to reauthenticate the user.
+func TestAuthCodeURL_Reauthenticate(t *testing.T) {
+	upstream := fakeUpstream(t, nil)
+	tests := []struct{ kind, prompt, want string }{
+		{"facebook", "login", "reauthenticate"},
+		{"facebook", "consent login", "reauthenticate"},
+		{"facebook", "", ""},
+		{"google", "login", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.kind+"/"+tt.prompt, func(t *testing.T) {
+			p := newTestProvider(t, tt.kind, "/user", upstream, true)
+			u, err := url.Parse(p.App("").AuthCodeURL("the-state", "the-verifier", tt.prompt))
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, u.Query().Get("auth_type"))
 		})
 	}
 }

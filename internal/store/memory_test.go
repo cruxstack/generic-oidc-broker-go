@@ -49,3 +49,22 @@ func TestMemory_Expiry(t *testing.T) {
 	assert.NotContains(t, m.codes, "redeemable", "saving sweeps expired codes")
 	assert.Contains(t, m.codes, "new")
 }
+
+func TestMemory_UseStateIsSingleUse(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+	m := NewMemory()
+	m.now = func() time.Time { return now }
+
+	first, err := m.UseState(ctx, "s", time.Minute)
+	require.NoError(t, err)
+	assert.True(t, first)
+	again, err := m.UseState(ctx, "s", time.Minute)
+	require.NoError(t, err)
+	assert.False(t, again)
+
+	now = now.Add(time.Minute + sweepInterval + time.Second)
+	_, err = m.UseState(ctx, "other", time.Minute)
+	require.NoError(t, err)
+	assert.NotContains(t, m.states, "s", "expired states are swept")
+}

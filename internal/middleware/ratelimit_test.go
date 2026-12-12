@@ -38,16 +38,25 @@ func TestLimiter_Allow(t *testing.T) {
 	assert.True(t, ok, "the limit resets after the window")
 }
 
-func TestLimiter_BlockedAndRecord(t *testing.T) {
-	l, _ := newTestLimiter(2)
+func TestLimiter_BoundsTrackedKeys(t *testing.T) {
+	l, now := newTestLimiter(1)
+	l.maxKeys = 2
+	l.Allow("a")
+	l.Allow("b")
 
-	blocked, _ := l.Blocked("a")
-	assert.False(t, blocked)
-	l.Record("a")
-	l.Record("a")
-	blocked, retryAfter := l.Blocked("a")
-	assert.True(t, blocked)
-	assert.Equal(t, time.Minute, retryAfter)
+	ok, _ := l.Allow("c")
+	assert.True(t, ok)
+	ok, _ = l.Allow("c")
+	assert.True(t, ok, "keys beyond the bound are not limited")
+	assert.Len(t, l.windows, 2)
+
+	ok, _ = l.Allow("a")
+	assert.False(t, ok, "tracked keys are still limited")
+
+	*now = now.Add(time.Minute)
+	l.Allow("c")
+	ok, _ = l.Allow("c")
+	assert.False(t, ok, "keys are tracked again once ended windows are swept")
 }
 
 func TestLimiter_SweepsEndedWindows(t *testing.T) {

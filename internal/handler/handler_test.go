@@ -18,6 +18,7 @@ import (
 
 	"github.com/cruxstack/generic-oidc-broker/internal/config"
 	"github.com/cruxstack/generic-oidc-broker/internal/provider"
+	"github.com/cruxstack/generic-oidc-broker/internal/store"
 )
 
 func TestParseResponseType(t *testing.T) {
@@ -143,7 +144,7 @@ func TestCallback_RejectsSignInStartedWithARemovedApp(t *testing.T) {
 		Apps:        []config.App{{Name: "alpha", ClientID: "id", ClientSecret: "s"}},
 	}}, upstream)
 	require.NoError(t, err)
-	h, err := New(cfg, providers, nil, nil, slog.New(slog.DiscardHandler))
+	h, err := New(cfg, providers, nil, store.NewMemory(), slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 
 	started := httptest.NewRecorder()
@@ -198,6 +199,9 @@ func TestFlowCookie_TakeIsOneTime(t *testing.T) {
 	require.NoError(t, f.add(rec, httptest.NewRequest(http.MethodGet, "/", nil), "state-1", authorizationRequest{ClientID: "app", CreatedAt: *now}))
 
 	cookie := rec.Result().Cookies()[0]
+	assert.Equal(t, "__Host-oidc_broker_flow", cookie.Name, "only this host can set the cookie")
+	assert.Equal(t, "/", cookie.Path)
+	assert.Empty(t, cookie.Domain)
 	assert.True(t, cookie.HttpOnly)
 	assert.True(t, cookie.Secure)
 	assert.Equal(t, http.SameSiteLaxMode, cookie.SameSite)
@@ -301,8 +305,22 @@ func TestFlowCookie_RejectsRequestsThatCannotFit(t *testing.T) {
 func TestFlowCookie_IgnoresOversizedCookies(t *testing.T) {
 	f, _ := newTestFlowCookie(t)
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.AddCookie(&http.Cookie{Name: flowCookieName, Value: strings.Repeat("a", maxFlowCookieValueLength+1)})
+	req.AddCookie(&http.Cookie{Name: f.name, Value: strings.Repeat("a", f.maxValueLength()+1)})
 	assert.Empty(t, f.load(req))
+}
+
+// Browsers reject __Host- cookies that aren't Secure, so plain HTTP, used
+// in development, keeps the unprefixed name.
+func TestFlowCookie_InsecureName(t *testing.T) {
+	f, err := newFlowCookie(strings.Repeat("s", 32), false)
+	require.NoError(t, err)
+	rec := httptest.NewRecorder()
+	require.NoError(t, f.add(rec, httptest.NewRequest(http.MethodGet, "/", nil), "s", authorizationRequest{CreatedAt: time.Now()}))
+
+	cookie := rec.Result().Cookies()[0]
+	assert.Equal(t, "oidc_broker_flow", cookie.Name)
+	assert.False(t, cookie.Secure)
+	assert.Len(t, f.load(requestWithCookies(rec)), 1)
 }
 
 func TestFlowCookie_IgnoresUntrustedCookies(t *testing.T) {

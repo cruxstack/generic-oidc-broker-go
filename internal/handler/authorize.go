@@ -108,6 +108,10 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 		reply.sendError(w, r, "unsupported_response_type", "response_type must be code, id_token or code id_token")
 		return
 	}
+	if !client.AllowsResponseType(query.Get("response_type")) {
+		reply.sendError(w, r, "unauthorized_client", "the client is not allowed this response_type")
+		return
+	}
 
 	app := p.AppFor(query.Get("login_hint"))
 	req := authorizationRequest{

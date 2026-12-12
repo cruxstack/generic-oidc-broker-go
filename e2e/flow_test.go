@@ -290,3 +290,46 @@ func TestCallback_CannotBeReplayed(t *testing.T) {
 	replay := browser.Get(callback.Request.URL.String())
 	assert.Equal(t, http.StatusBadRequest, replay.StatusCode)
 }
+
+// The callback removes the sign-in from the browser's cookie, but a copy of
+// the cookie from before the callback must not complete it again either.
+func TestCallback_CannotBeReplayedWithACopiedCookie(t *testing.T) {
+	s := testutil.NewServer(t)
+	browser := testutil.NewBrowser(t)
+
+	authorize := browser.Authorize(s, "github", s.AuthParams())
+	copied := browser.Fork(s)
+	callback := browser.SignIn(authorize, "1001")
+	require.Equal(t, http.StatusFound, callback.StatusCode)
+
+	replay := copied.Get(callback.Request.URL.String())
+	assert.Equal(t, http.StatusBadRequest, replay.StatusCode)
+	assert.Empty(t, replay.Header.Get("Location"))
+}
+
+func TestCallback_RequiresACode(t *testing.T) {
+	s := testutil.NewServer(t)
+	browser := testutil.NewBrowser(t)
+	state := upstreamState(t, s, browser, "github")
+
+	resp := browser.Get(callbackURL(s, "github", url.Values{"state": {state}}))
+	require.Equal(t, http.StatusFound, resp.StatusCode, resp.Text)
+	assert.Equal(t, "server_error", resp.Location().Query().Get("error"))
+}
+
+func TestSignIn_RateLimited(t *testing.T) {
+	s := testutil.NewServer(t)
+	browser := testutil.NewBrowser(t)
+
+	for i := range 30 {
+		resp := browser.Authorize(s, "github", s.AuthParams())
+		require.Equal(t, http.StatusFound, resp.StatusCode, "authorize %d", i+1)
+		resp = browser.Get(callbackURL(s, "github", url.Values{"code": {"x"}, "state": {"unknown"}}))
+		require.Equal(t, http.StatusBadRequest, resp.StatusCode, "callback %d", i+1)
+	}
+
+	resp := browser.Authorize(s, "github", s.AuthParams())
+	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
+	resp = browser.Get(callbackURL(s, "github", url.Values{"code": {"x"}, "state": {"unknown"}}))
+	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
+}

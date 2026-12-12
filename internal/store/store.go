@@ -1,5 +1,5 @@
 // Package store keeps authorization codes between the authorization response
-// and the client's token request.
+// and the client's token request, and records which sign-ins have completed.
 package store
 
 import (
@@ -35,6 +35,9 @@ type AuthCodes interface {
 	Save(ctx context.Context, code string, data AuthCode) error
 	// Consume removes the code and returns its data, or ErrNotFound.
 	Consume(ctx context.Context, code string) (AuthCode, error)
+	// UseState records a sign-in's state as used for ttl and reports whether
+	// it was unused, so that a sign-in can only be completed once.
+	UseState(ctx context.Context, state string, ttl time.Duration) (bool, error)
 	// Close releases the store's resources.
 	Close() error
 }

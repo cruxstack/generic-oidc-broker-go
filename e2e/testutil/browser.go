@@ -46,6 +46,17 @@ func NewBrowser(t testing.TB) *Browser {
 	}
 }
 
+// Fork returns a new browser holding a copy of this browser's cookies for
+// s, as an attacker who copied them would.
+func (b *Browser) Fork(s *Server) *Browser {
+	b.t.Helper()
+	u, err := url.Parse(s.URL)
+	require.NoError(b.t, err)
+	fork := NewBrowser(b.t)
+	fork.client.Jar.SetCookies(u, b.client.Jar.Cookies(u))
+	return fork
+}
+
 // Get requests rawURL.
 func (b *Browser) Get(rawURL string) *Response {
 	b.t.Helper()

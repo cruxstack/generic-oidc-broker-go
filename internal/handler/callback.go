@@ -16,13 +16,27 @@ import (
 func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 	p := providerFrom(r)
 	query := r.URL.Query()
+	const expired = "This sign-in has expired or was started in another browser. Return to the application and try again."
 
-	req, ok, err := h.flows.take(w, r, query.Get("state"))
+	state := query.Get("state")
+	req, ok, err := h.flows.take(w, r, state)
 	if err != nil {
 		h.logger.Warn("clearing sign-in cookie", "error", err)
 	}
 	if !ok {
-		renderError(w, http.StatusBadRequest, "This sign-in has expired or was started in another browser. Return to the application and try again.")
+		renderError(w, http.StatusBadRequest, expired)
+		return
+	}
+	// take removes the sign-in from the browser's cookie, but a copy of the
+	// old cookie would still hold it.
+	unused, err := h.codes.UseState(r.Context(), state, flowTTL)
+	if err != nil {
+		h.logger.Error("recording sign-in state", "error", err)
+		renderError(w, http.StatusInternalServerError, "Could not complete sign-in. Return to the application and try again.")
+		return
+	}
+	if !unused {
+		renderError(w, http.StatusBadRequest, expired)
 		return
 	}
 	if req.Provider != p.Name() {
@@ -47,6 +61,12 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 		reply.sendError(w, r, clientErrorFor(providerErr), "sign-in with the identity provider did not complete")
 		return
 	}
+	code := query.Get("code")
+	if code == "" {
+		h.logger.Warn("provider returned no authorization code", "provider", p.Name(), "app", req.App)
+		reply.sendError(w, r, "server_error", "could not sign in with the identity provider")
+		return
+	}
 
 	// The provider's apps may have been reconfigured since the sign-in
 	// started. Only the app that started it can redeem the provider's code.
@@ -59,7 +79,7 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), upstreamTimeout)
 	defer cancel()
-	identity, err := app.Authenticate(ctx, query.Get("code"), req.ProviderVerifier)
+	identity, err := app.Authenticate(ctx, code, req.ProviderVerifier)
 	if err != nil {
 		h.logger.Error("provider sign-in failed", "provider", p.Name(), "app", app.Name(), "error", err)
 		reply.sendError(w, r, "server_error", "could not sign in with the identity provider")

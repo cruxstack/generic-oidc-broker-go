@@ -3,6 +3,8 @@ package handler
 import (
 	"net/http"
 	"strings"
+
+	"github.com/cruxstack/generic-oidc-broker/internal/middleware"
 )
 
 // Userinfo handles GET and POST /providers/{provider}/userinfo (OIDC Core
@@ -20,6 +22,11 @@ func (h *Handler) Userinfo(w http.ResponseWriter, r *http.Request) {
 
 	accessToken, err := h.tokens.VerifyAccessToken(raw, h.issuerFor(r))
 	if err != nil {
+		if allowed, retryAfter := h.tokenFailures.Allow(middleware.ClientKey(r)); !allowed {
+			middleware.SetRetryAfter(w, retryAfter)
+			http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
+			return
+		}
 		h.logger.Debug("rejected access token", "error", err)
 		w.Header().Set("WWW-Authenticate",
 			`Bearer realm="oidc-broker", error="invalid_token", error_description="The access token is invalid or expired"`)

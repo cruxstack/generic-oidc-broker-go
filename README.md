@@ -60,7 +60,7 @@ enabled. Serve the broker over HTTPS in production.
 # Token signing key (APP_KEY_PRIVATE_BASE64)
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 | base64 | tr -d '\n'
 
-# Sign-in cookie secret (APP_SESSION_SECRET)
+# Sign-in cookie secret (APP_SESSION_SECRET) and client secrets
 openssl rand -base64 32
 ```
 
@@ -93,17 +93,20 @@ unknown `APP_` setting.
 ### Clients
 
 `APP_OIDC_CLIENTS` lists the applications allowed to use the broker. Redirect
-URIs must match exactly.
+URIs must match exactly, and client secrets must be at least 32 characters.
 
 ```json
 [
   {
     "client_id": "my-app",
-    "client_secret": "a-long-random-secret",
+    "client_secret": "output-of-openssl-rand-base64-32",
     "redirect_uris": ["https://my-app.example.com/callback"]
   }
 ]
 ```
+
+Clients may only use the `code` response type unless `response_types` allows
+others, for example `["code", "id_token", "code id_token"]`.
 
 ### Providers
 
@@ -196,7 +199,9 @@ find the real client address without trusting headers a client could forge:
 ### Redis
 
 Authorization codes are kept in memory unless Redis is enabled. Redis 6.2 or
-later is required.
+later is required. Codes are encrypted with a key derived from
+`APP_SESSION_SECRET`, so other users of the Redis server can neither read nor
+forge them; changing the secret invalidates codes not yet redeemed.
 
 | Variable                            | Description                      | Default     |
 | ----------------------------------- | -------------------------------- | ----------- |
@@ -242,13 +247,16 @@ Each provider is a separate issuer at `{APP_OIDC_ISSUER}/providers/{name}`:
 
 ### Supported features
 
-- **Response types:** `code`, `id_token` and `code id_token`. Response types
-  that return access tokens from the authorization endpoint are not supported,
-  following the OAuth 2.0 Security Best Current Practice (RFC 9700).
+- **Response types:** `code`, `id_token` and `code id_token`, as each client
+  allows. Response types that return access tokens from the authorization
+  endpoint are not supported, following the OAuth 2.0 Security Best Current
+  Practice (RFC 9700).
 - **Scopes:** `openid` (required), `profile` and `email`. Others are ignored.
 - **PKCE:** `S256`, optional for clients.
 - **Prompt:** the `prompt` values a provider accepts are passed on to it:
-  `none`, `consent` and `select_account` for Google. Other values are ignored.
+  `none`, `consent` and `select_account` for Google. `login` asks Facebook to
+  reauthenticate the user; other providers can't be asked to, and may sign the
+  user in with an existing session. Other values are ignored.
 - **Login hint:** `login_hint` selects one of a provider's apps. It is not
   passed on to the provider.
 - **Client authentication:** `client_secret_basic` and `client_secret_post`.
@@ -279,13 +287,34 @@ be used at the issuing provider's userinfo endpoint.
 
 ### Rate limits
 
-The userinfo endpoint allows 100 requests per client IP every 15 minutes. After
-10 failed client authentications from an IP, the token endpoint rejects that IP
-for 15 minutes.
+Failures are limited per client IP: after 10 failed client authentications in
+15 minutes, the token endpoint answers further failures with 429, and so does
+the userinfo endpoint after 100 invalid access tokens. Valid credentials and
+tokens are never refused, so a client that shares its IP addresses with others,
+as Amazon Cognito does, can't be locked out by them.
+
+Authorization requests and provider callbacks are each limited to 30 per client
+IP per minute. Each broker instance keeps its own counts.
 
 ## Upgrading
 
-This version changes behavior that existing deployments may rely on:
+### To 0.5
+
+- Client secrets must be at least 32 characters.
+- Clients may only use the `code` response type unless their `response_types`
+  allow others.
+- Over HTTPS the sign-in cookie is named `__Host-oidc_broker_flow`; sign-ins
+  in progress during the upgrade must be started again.
+- Authorization codes in Redis are encrypted, so codes issued before the
+  upgrade can't be redeemed after it.
+- Token requests may be at most 64 KB.
+- Authorization requests and provider callbacks are limited to 30 per client
+  IP per minute.
+- The token endpoint no longer refuses valid credentials after repeated
+  failures from the same IP, and the userinfo endpoint no longer limits valid
+  tokens.
+
+### To 0.3
 
 - `APP_SESSION_SECRET` must be at least 32 characters.
 - The response types `token id_token` and `id_token token` were removed.

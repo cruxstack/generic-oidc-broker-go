@@ -20,6 +20,7 @@ var githubKind = kind{
 	},
 	userURL:   "https://api.github.com/user",
 	scopes:    []string{"read:user", "user:email"},
+	pkce:      true,
 	fetchUser: fetchGitHubUser,
 }
 

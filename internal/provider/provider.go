@@ -49,8 +49,11 @@ type kind struct {
 	scopes   []string
 	pkce     bool
 	// prompts lists the OIDC prompt values the authorization endpoint accepts.
-	prompts   []string
-	fetchUser fetchUserFunc
+	prompts []string
+	// reauthenticate holds the authorization parameters that make the
+	// provider ask the user to sign in again, sent for prompt=login.
+	reauthenticate map[string]string
+	fetchUser      fetchUserFunc
 }
 
 var kinds = map[string]kind{
@@ -64,14 +67,15 @@ var kinds = map[string]kind{
 // OAuth 2.0 apps registered there. Every app must identify a user by the same
 // ID, because they share the provider's issuer.
 type Provider struct {
-	name          string
-	prefixSubject bool
-	apps          []*App // the first is the default
-	pkce          bool
-	prompts       []string
-	userURL       string
-	fetchUser     fetchUserFunc
-	httpClient    *http.Client
+	name           string
+	prefixSubject  bool
+	apps           []*App // the first is the default
+	pkce           bool
+	prompts        []string
+	reauthenticate map[string]string
+	userURL        string
+	fetchUser      fetchUserFunc
+	httpClient     *http.Client
 }
 
 // App is one of a provider's OAuth 2.0 apps.
@@ -98,13 +102,14 @@ func New(cfg config.Provider, httpClient *http.Client) (*Provider, error) {
 	}
 
 	p := &Provider{
-		name:          cfg.Name,
-		prefixSubject: cfg.SubjectPrefixed(),
-		pkce:          k.pkce,
-		prompts:       k.prompts,
-		userURL:       cmp.Or(cfg.UserURL, k.userURL),
-		fetchUser:     k.fetchUser,
-		httpClient:    httpClient,
+		name:           cfg.Name,
+		prefixSubject:  cfg.SubjectPrefixed(),
+		pkce:           k.pkce,
+		prompts:        k.prompts,
+		reauthenticate: k.reauthenticate,
+		userURL:        cmp.Or(cfg.UserURL, k.userURL),
+		fetchUser:      k.fetchUser,
+		httpClient:     httpClient,
 	}
 	apps := cfg.Apps
 	if len(apps) == 0 {
@@ -172,7 +177,8 @@ func (a *App) Name() string {
 // AuthCodeURL returns the provider URL that starts sign-in with this app.
 // verifier is the PKCE code verifier; it is ignored by providers without PKCE
 // support. prompt is the client's OIDC prompt parameter, of which the values
-// the provider accepts are passed on.
+// the provider accepts are passed on, and login is translated for providers
+// that can be asked to reauthenticate the user.
 func (a *App) AuthCodeURL(state, verifier, prompt string) string {
 	var opts []oauth2.AuthCodeOption
 	if a.provider.pkce {
@@ -180,6 +186,11 @@ func (a *App) AuthCodeURL(state, verifier, prompt string) string {
 	}
 	if accepted := a.provider.acceptedPrompts(prompt); accepted != "" {
 		opts = append(opts, oauth2.SetAuthURLParam("prompt", accepted))
+	}
+	if slices.Contains(strings.Fields(prompt), "login") {
+		for name, value := range a.provider.reauthenticate {
+			opts = append(opts, oauth2.SetAuthURLParam(name, value))
+		}
 	}
 	return a.oauth.AuthCodeURL(state, opts...)
 }

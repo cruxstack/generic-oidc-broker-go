@@ -36,7 +36,7 @@ services:
       APP_KEY_ID: demo-key
       APP_KEY_PRIVATE_PEM_PATH: /keys/private.pem
       APP_OIDC_CLIENTS: >-
-        [{"client_id": "demo-client", "client_secret": "demo-secret",
+        [{"client_id": "demo-client", "client_secret": "demo-client-secret-not-for-production",
           "redirect_uris": ["http://localhost:3000/debug/callback"]}]
       # Browsers reach the mock at localhost:9999; the broker reaches it at
       # mock-provider:9999 on the compose network.
@@ -65,7 +65,7 @@ services:
                    {"name": "blog", "client_id": "mock-facebook-blog", "client_secret": "mock-secret"}]}]
       APP_DEBUG_ENABLED: "true"
       APP_DEBUG_CLIENT_ID: demo-client
-      APP_DEBUG_CLIENT_SECRET: demo-secret
+      APP_DEBUG_CLIENT_SECRET: demo-client-secret-not-for-production
     volumes:
       - keys:/keys:ro
     depends_on:

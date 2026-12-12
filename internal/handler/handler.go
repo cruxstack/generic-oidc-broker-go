@@ -35,10 +35,14 @@ const (
 	// completing a sign-in.
 	upstreamTimeout = 20 * time.Second
 
-	// Clients are locked out of the token endpoint for the rest of the window
-	// after this many failed authentications.
-	maxClientAuthFailures   = 10
-	clientAuthFailureWindow = 15 * time.Minute
+	// Failed client authentications at the token endpoint, and invalid
+	// access tokens at the userinfo endpoint, are limited per client IP.
+	// Only failures count, so clients that share an IP address with an
+	// attacker, as Amazon Cognito's do, keep working.
+	maxClientAuthFailures    = 10
+	clientAuthFailureWindow  = 15 * time.Minute
+	maxInvalidAccessTokens   = 100
+	invalidAccessTokenWindow = 15 * time.Minute
 )
 
 // Handler serves the broker's endpoints.
@@ -49,7 +53,9 @@ type Handler struct {
 	codes        store.AuthCodes
 	flows        *flowCookie
 	authFailures *middleware.Limiter
-	logger       *slog.Logger
+	// tokenFailures limits invalid access tokens at the userinfo endpoint.
+	tokenFailures *middleware.Limiter
+	logger        *slog.Logger
 
 	// debugClient makes the debug pages' requests to the token and userinfo
 	// endpoints.
@@ -63,14 +69,15 @@ func New(cfg *config.Config, providers *provider.Registry, tokens *token.Service
 		return nil, err
 	}
 	return &Handler{
-		cfg:          cfg,
-		providers:    providers,
-		tokens:       tokens,
-		codes:        codes,
-		flows:        flows,
-		authFailures: middleware.NewLimiter(maxClientAuthFailures, clientAuthFailureWindow),
-		logger:       logger,
-		debugClient:  &http.Client{Timeout: 10 * time.Second},
+		cfg:           cfg,
+		providers:     providers,
+		tokens:        tokens,
+		codes:         codes,
+		flows:         flows,
+		authFailures:  middleware.NewLimiter(maxClientAuthFailures, clientAuthFailureWindow),
+		tokenFailures: middleware.NewLimiter(maxInvalidAccessTokens, invalidAccessTokenWindow),
+		logger:        logger,
+		debugClient:   &http.Client{Timeout: 10 * time.Second},
 	}, nil
 }
 

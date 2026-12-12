@@ -10,37 +10,26 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cruxstack/generic-oidc-broker/e2e/testutil"
+	"github.com/cruxstack/generic-oidc-broker/internal/config"
 )
 
 func TestAuthorize_RedirectsToProvider(t *testing.T) {
 	s := testutil.NewServer(t)
 
-	tests := []struct {
-		provider string
-		pkce     bool
-	}{
-		{"twitter", true},
-		{"github", false},
-		{"google", true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.provider, func(t *testing.T) {
-			resp := testutil.NewBrowser(t).Authorize(s, tt.provider, s.AuthParams())
+	for _, provider := range []string{"twitter", "github", "google"} {
+		t.Run(provider, func(t *testing.T) {
+			resp := testutil.NewBrowser(t).Authorize(s, provider, s.AuthParams())
 			require.Equal(t, http.StatusFound, resp.StatusCode, resp.Text)
 
 			loc := resp.Location()
 			query := loc.Query()
-			assert.Equal(t, "/"+tt.provider+"/authorize", loc.Path)
-			assert.Equal(t, tt.provider+"-client", query.Get("client_id"))
-			assert.Equal(t, s.URL+"/auth/"+tt.provider+"/callback", query.Get("redirect_uri"))
+			assert.Equal(t, "/"+provider+"/authorize", loc.Path)
+			assert.Equal(t, provider+"-client", query.Get("client_id"))
+			assert.Equal(t, s.URL+"/auth/"+provider+"/callback", query.Get("redirect_uri"))
 			assert.NotEmpty(t, query.Get("state"))
 			assert.NotEqual(t, "client-state", query.Get("state"), "the client's state must not be reused upstream")
-			if tt.pkce {
-				assert.Equal(t, "S256", query.Get("code_challenge_method"))
-				assert.NotEmpty(t, query.Get("code_challenge"))
-			} else {
-				assert.Empty(t, query.Get("code_challenge"))
-			}
+			assert.Equal(t, "S256", query.Get("code_challenge_method"))
+			assert.NotEmpty(t, query.Get("code_challenge"))
 		})
 	}
 }
@@ -180,6 +169,22 @@ func TestAuthorize_ErrorsAreRedirectedToClient(t *testing.T) {
 			assert.Equal(t, s.Issuer("github"), got.Get("iss"))
 		})
 	}
+}
+
+func TestAuthorize_ResponseTypeMustBeAllowed(t *testing.T) {
+	s := testutil.NewServer(t, func(c *config.Config) { c.Clients[0].ResponseTypes = nil })
+
+	for _, rt := range []string{"id_token", "code id_token"} {
+		params := s.AuthParams()
+		params.Set("response_type", rt)
+		resp := testutil.NewBrowser(t).Authorize(s, "github", params)
+		require.Equal(t, http.StatusFound, resp.StatusCode, resp.Text)
+		assert.Equal(t, "unauthorized_client", testutil.ResponseParams(t, resp.Location()).Get("error"), rt)
+	}
+
+	resp := testutil.NewBrowser(t).Authorize(s, "github", s.AuthParams())
+	require.Equal(t, http.StatusFound, resp.StatusCode, resp.Text)
+	assert.Empty(t, resp.Location().Query().Get("error"), "code is allowed by default")
 }
 
 func TestAuthorize_StateLength(t *testing.T) {
