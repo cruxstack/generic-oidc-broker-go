@@ -89,6 +89,7 @@ unknown `APP_` setting.
 | `APP_SESSION_SECURE_COOKIE` | Mark the sign-in cookie `Secure`                              | `true` for https   |
 | `APP_LOG_LEVEL`             | `debug`, `info`, `warn` or `error`                            | `info`             |
 | `PORT`                      | Listening port                                                | `3000`             |
+| `APP_LISTEN_HOST`           | IP address or `localhost` to listen on                        | every interface    |
 
 ### Clients
 

@@ -60,8 +60,9 @@ func parse(k *koanf.Koanf) (*Config, error) {
 	r := &reader{k: k, used: map[string]bool{}}
 
 	cfg := &Config{
-		Port:     r.int("PORT", 3000),
-		LogLevel: r.logLevel("APP_LOG_LEVEL", slog.LevelInfo),
+		ListenHost: r.string("APP_LISTEN_HOST", ""),
+		Port:       r.int("PORT", 3000),
+		LogLevel:   r.logLevel("APP_LOG_LEVEL", slog.LevelInfo),
 
 		Issuer:       r.string("APP_OIDC_ISSUER", ""),
 		SigningKeyID: r.string("APP_KEY_ID", ""),
