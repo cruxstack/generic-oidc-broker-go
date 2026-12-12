@@ -41,6 +41,7 @@ func TestParse_Defaults(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, 3000, cfg.Port)
+	assert.Equal(t, ":3000", cfg.ListenAddr(), "listens on every interface by default")
 	assert.Equal(t, slog.LevelInfo, cfg.LogLevel)
 	assert.True(t, cfg.SessionSecureCookie, "cookies default to Secure for an https issuer")
 	assert.Equal(t, "github", cfg.Providers[0].Type, "type defaults to the name")
@@ -55,6 +56,7 @@ func TestParse_Defaults(t *testing.T) {
 func TestParse_Values(t *testing.T) {
 	values := validSettings()
 	values["PORT"] = "8080"
+	values["APP_LISTEN_HOST"] = "127.0.0.1"
 	values["APP_LOG_LEVEL"] = "debug"
 	values["APP_OIDC_ISSUER"] = "http://localhost:8080"
 	values["APP_SESSION_SECURE_COOKIE"] = "true"
@@ -66,6 +68,7 @@ func TestParse_Values(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, 8080, cfg.Port)
+	assert.Equal(t, "127.0.0.1:8080", cfg.ListenAddr())
 	assert.Equal(t, slog.LevelDebug, cfg.LogLevel)
 	assert.True(t, cfg.SessionSecureCookie)
 	assert.Equal(t, []string{"10.0.0.0/8", "192.168.0.0/16"}, cfg.ClientIP.TrustedProxyCIDRs)
@@ -196,6 +199,8 @@ func TestValidate(t *testing.T) {
 		wantErr string
 	}{
 		{"port", func(c *Config) { c.Port = 0 }, "PORT"},
+		{"listen host name", func(c *Config) { c.ListenHost = "broker.example.com" }, "APP_LISTEN_HOST"},
+		{"listen host with port", func(c *Config) { c.ListenHost = "127.0.0.1:80" }, "APP_LISTEN_HOST"},
 		{"missing issuer", func(c *Config) { c.Issuer = "" }, "APP_OIDC_ISSUER"},
 		{"relative issuer", func(c *Config) { c.Issuer = "/broker" }, "APP_OIDC_ISSUER"},
 		{"issuer trailing slash", func(c *Config) { c.Issuer = "https://broker.example.com/" }, "must not end with a slash"},
@@ -273,6 +278,22 @@ func TestClient_AllowsResponseType(t *testing.T) {
 	hybrid := Client{ResponseTypes: []string{"id_token code"}}
 	assert.True(t, hybrid.AllowsResponseType("code id_token"), "order doesn't matter")
 	assert.False(t, hybrid.AllowsResponseType("code"))
+}
+
+func TestListenAddr(t *testing.T) {
+	tests := map[string]string{
+		"":          ":3000",
+		"localhost": "localhost:3000",
+		"127.0.0.1": "127.0.0.1:3000",
+		"::1":       "[::1]:3000",
+	}
+	for host, want := range tests {
+		cfg := validConfig(t)
+		cfg.ListenHost = host
+		cfg.Port = 3000
+		require.NoError(t, cfg.Validate(), host)
+		assert.Equal(t, want, cfg.ListenAddr())
+	}
 }
 
 func TestProviderIssuer(t *testing.T) {

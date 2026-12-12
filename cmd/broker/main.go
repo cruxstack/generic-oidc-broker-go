@@ -52,7 +52,7 @@ func run(logger *slog.Logger, level *slog.LevelVar) error {
 	defer broker.Close()
 
 	srv := &http.Server{
-		Addr:              fmt.Sprintf(":%d", cfg.Port),
+		Addr:              cfg.ListenAddr(),
 		Handler:           broker.Handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,

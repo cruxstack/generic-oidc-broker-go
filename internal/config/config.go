@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -32,8 +34,10 @@ var responseTypes = []string{"code", "id_token", "code id_token"}
 
 // Config is the complete broker configuration.
 type Config struct {
-	Port     int
-	LogLevel slog.Level
+	// ListenHost is the address the server binds. Empty binds every interface.
+	ListenHost string
+	Port       int
+	LogLevel   slog.Level
 
 	// Issuer is the base URL of the broker. Each provider is exposed as its
 	// own OIDC issuer at {Issuer}/providers/{name}.
@@ -234,6 +238,7 @@ func (c *Config) LogValue() slog.Value {
 		}
 	}
 	return slog.GroupValue(
+		slog.String("listen_host", c.ListenHost),
 		slog.Int("port", c.Port),
 		slog.String("log_level", c.LogLevel.String()),
 		slog.String("issuer", c.Issuer),
@@ -252,6 +257,11 @@ var (
 	appNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,32}$`)
 )
 
+// ListenAddr is the address the server binds.
+func (c *Config) ListenAddr() string {
+	return net.JoinHostPort(c.ListenHost, strconv.Itoa(c.Port))
+}
+
 // Validate reports every configuration problem it finds.
 func (c *Config) Validate() error {
 	var errs []error
@@ -259,6 +269,11 @@ func (c *Config) Validate() error {
 		errs = append(errs, fmt.Errorf(format, args...))
 	}
 
+	if c.ListenHost != "" && c.ListenHost != "localhost" {
+		if _, err := netip.ParseAddr(c.ListenHost); err != nil {
+			fail("APP_LISTEN_HOST: %q is not an IP address or localhost", c.ListenHost)
+		}
+	}
 	if c.Port < 1 || c.Port > 65535 {
 		fail("PORT: %d is not a valid port", c.Port)
 	}
