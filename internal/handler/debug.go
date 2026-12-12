@@ -60,6 +60,11 @@ func (h *Handler) DebugLogin(w http.ResponseWriter, _ *http.Request) {
 		issuer := base + "/providers/" + name
 		params := h.debugAuthorizationParams(h.cfg.Debug.ClientID, "provider:"+name)
 		page.SignIns = append(page.SignIns, debugLink{Label: name, URL: issuer + "/authorize?" + params.Encode()})
+		for _, app := range h.providers.Get(name).AppNames() {
+			params := h.debugAuthorizationParams(h.cfg.Debug.ClientID, "provider:"+name)
+			params.Set("login_hint", app)
+			page.SignIns = append(page.SignIns, debugLink{Label: name + " (app " + app + ")", URL: issuer + "/authorize?" + params.Encode()})
+		}
 		page.Discovery = append(page.Discovery, debugLink{Label: name, URL: issuer + "/.well-known/openid-configuration"})
 	}
 	if cognito := h.cfg.Debug.Cognito; cognito.Enabled {

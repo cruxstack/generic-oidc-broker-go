@@ -1,17 +1,21 @@
-// Package mockprovider is a fake Twitter/X, GitHub and Google OAuth 2.0
-// server for the offline demo and the end-to-end tests. Users sign in by
-// choosing a test account on a login page.
+// Package mockprovider is a fake Twitter/X, GitHub, Google and Facebook
+// OAuth 2.0 server for the offline demo and the end-to-end tests. Users sign
+// in by choosing a test account on a login page.
 //
 // Each provider's endpoints live under its own path prefix, for example
 // /github/authorize, /github/token, /github/user and /github/user/emails, and
 // respond in that provider's format. The server checks what the real
-// providers check: client authentication, redirect URIs and PKCE.
+// providers check: client authentication, redirect URIs, PKCE and, for
+// Facebook, the app secret proof.
 package mockprovider
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"html/template"
 	"log/slog"
@@ -57,7 +61,7 @@ type Server struct {
 	mu     sync.Mutex
 	logins map[string]authorization // awaiting a user choice, by login ID
 	codes  map[string]grant         // authorization codes
-	tokens map[string]User          // access tokens
+	tokens map[string]session       // access tokens
 }
 
 // authorization is an authorization request awaiting sign-in.
@@ -75,6 +79,13 @@ type grant struct {
 	user User
 }
 
+// session is an issued access token.
+type session struct {
+	user         User
+	clientID     string
+	clientSecret string
+}
+
 // New returns a server offering users on its login page.
 func New(logger *slog.Logger, users []User) *Server {
 	return &Server{
@@ -82,7 +93,7 @@ func New(logger *slog.Logger, users []User) *Server {
 		logger: logger,
 		logins: map[string]authorization{},
 		codes:  map[string]grant{},
-		tokens: map[string]User{},
+		tokens: map[string]session{},
 	}
 }
 
@@ -92,7 +103,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	})
-	for _, provider := range []string{"twitter", "github", "google"} {
+	for _, provider := range []string{"twitter", "github", "google", "facebook"} {
 		mux.HandleFunc("GET /"+provider+"/authorize", s.authorize(provider))
 		mux.HandleFunc("POST /"+provider+"/token", s.token(provider))
 	}
@@ -100,6 +111,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /github/user", s.userinfo(githubProfile))
 	mux.HandleFunc("GET /github/user/emails", s.userinfo(githubEmails))
 	mux.HandleFunc("GET /google/userinfo", s.userinfo(googleProfile))
+	mux.HandleFunc("GET /facebook/me", s.facebookMe)
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.login)
 	return mux
@@ -238,7 +250,7 @@ func (s *Server) token(provider string) http.HandlerFunc {
 
 		accessToken := rand.Text()
 		s.mu.Lock()
-		s.tokens[accessToken] = g.user
+		s.tokens[accessToken] = session{user: g.user, clientID: clientID, clientSecret: clientSecret}
 		s.mu.Unlock()
 
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -250,7 +262,7 @@ func (s *Server) token(provider string) http.HandlerFunc {
 }
 
 // clientCredentials reads client credentials the way the provider expects:
-// HTTP Basic for Twitter/X, form parameters for GitHub and Google.
+// HTTP Basic for Twitter/X, form parameters for the others.
 func clientCredentials(provider string, r *http.Request) (id, secret string, ok bool) {
 	if provider == "twitter" {
 		return r.BasicAuth()
@@ -263,19 +275,62 @@ func matchesChallenge(verifier, challenge string) bool {
 	return verifier != "" && subtle.ConstantTimeCompare([]byte(computed), []byte(challenge)) == 1
 }
 
+// sessionFor returns the session of the request's access token.
+func (s *Server) sessionFor(r *http.Request) (accessToken string, sess session, ok bool) {
+	accessToken, _ = strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok = s.tokens[accessToken]
+	return accessToken, sess, ok
+}
+
 // userinfo serves a profile endpoint for the user an access token belongs to.
 func (s *Server) userinfo(render func(User) any) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		accessToken, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		s.mu.Lock()
-		user, ok := s.tokens[accessToken]
-		s.mu.Unlock()
+		_, sess, ok := s.sessionFor(r)
 		if !ok {
 			http.Error(w, "invalid access token", http.StatusUnauthorized)
 			return
 		}
-		writeJSON(w, http.StatusOK, render(user))
+		writeJSON(w, http.StatusOK, render(sess.user))
 	}
+}
+
+// facebookMe is the Graph API /me endpoint. As at Facebook, id is different
+// in every app, token_for_business is the same in all of them, only id and
+// the requested fields are returned, and the email carries no verification
+// status.
+func (s *Server) facebookMe(w http.ResponseWriter, r *http.Request) {
+	accessToken, sess, ok := s.sessionFor(r)
+	if !ok {
+		http.Error(w, "invalid access token", http.StatusUnauthorized)
+		return
+	}
+	query := r.URL.Query()
+	mac := hmac.New(sha256.New, []byte(sess.clientSecret))
+	mac.Write([]byte(accessToken))
+	if !hmac.Equal([]byte(hex.EncodeToString(mac.Sum(nil))), []byte(query.Get("appsecret_proof"))) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{
+			"message": "Invalid appsecret_proof provided in the API argument", "type": "GraphMethodException", "code": 100,
+		}})
+		return
+	}
+
+	u := sess.user
+	fields := map[string]any{
+		"token_for_business": "business-" + u.ID,
+		"name":               u.Name,
+		"email":              u.Email,
+		"picture":            map[string]any{"data": map[string]any{"url": u.Picture}},
+	}
+	profile := map[string]any{"id": sess.clientID + "-" + u.ID}
+	for field := range strings.SplitSeq(query.Get("fields"), ",") {
+		name, _, _ := strings.Cut(field, ".")
+		if value, ok := fields[name]; ok {
+			profile[name] = value
+		}
+	}
+	writeJSON(w, http.StatusOK, profile)
 }
 
 // twitterProfile is the X API v2 /2/users/me format.

@@ -3,8 +3,8 @@
 ## What
 
 An OpenID Connect (OIDC) provider that brokers sign-in with OAuth 2.0
-providers. It wraps Twitter/X, GitHub and Google sign-in in a standard OIDC
-interface: discovery, signed ID tokens, and a userinfo endpoint.
+providers. It wraps Twitter/X, GitHub, Google and Facebook sign-in in a
+standard OIDC interface: discovery, signed ID tokens, and a userinfo endpoint.
 
 ## Why
 
@@ -16,6 +16,8 @@ lets those services use them anyway:
 - **One issuer per provider**, so each can be registered separately with a
   relying party
 - **Several apps per provider type**, such as two Google OAuth clients
+- **Several apps per provider**, such as one Google OAuth client per brand,
+  that give each user the same ID
 
 ## How it works
 
@@ -130,9 +132,10 @@ URIs must match exactly.
 | Field            | Description                                                                  |
 | ---------------- | ---------------------------------------------------------------------------- |
 | `name`           | Identifier used in URLs: letters, digits, `-` and `_`. Must be unique.       |
-| `type`           | `twitter`, `github` or `google`. Defaults to `name`.                         |
-| `client_id`      | OAuth client ID at the provider. Required.                                   |
-| `client_secret`  | OAuth client secret at the provider. Required.                               |
+| `type`           | `twitter`, `github`, `google` or `facebook`. Defaults to `name`.             |
+| `client_id`      | OAuth client ID at the provider. Required unless `apps` is set.              |
+| `client_secret`  | OAuth client secret at the provider. Required unless `apps` is set.          |
+| `apps`           | Several OAuth apps in place of `client_id` and `client_secret` (see below).  |
 | `callback_url`   | `{APP_OIDC_ISSUER}/auth/{name}/callback`. Required.                          |
 | `auth_url`       | Overrides the authorization endpoint, for example for GitHub Enterprise.     |
 | `token_url`      | Overrides the token endpoint.                                                |
@@ -141,9 +144,42 @@ URIs must match exactly.
 | `prefix_subject` | When `true` (the default), `sub` is `{name}:{id}`; when `false`, just `{id}`. |
 
 Default scopes are `tweet.read users.read` for Twitter/X, `read:user user:email`
-for GitHub and `openid profile email` for Google. Twitter/X doesn't share email
-addresses. GitHub emails are reported as verified only when GitHub has verified
-the account's primary address.
+for GitHub, `openid profile email` for Google and `public_profile email` for
+Facebook. Twitter/X doesn't share email addresses. GitHub emails are reported as
+verified only when GitHub has verified the account's primary address.
+
+For Facebook, `sub` is `token_for_business`, which is the same in every app of
+one Meta business. Facebook's usual user ID is different in each app. The app
+must belong to a business, or sign-in fails. Facebook doesn't say whether an
+email address is verified, so `email_verified` is always `false`.
+
+#### Several apps for one provider
+
+A provider can sign users in through several OAuth apps, for example one per
+brand, so that each brand's users see its own name and policy links at the
+provider. Replace `client_id` and `client_secret` with `apps`:
+
+```json
+{
+  "name": "google",
+  "callback_url": "https://broker.example.com/auth/google/callback",
+  "prefix_subject": false,
+  "apps": [
+    { "name": "shop", "client_id": "...", "client_secret": "..." },
+    { "name": "blog", "client_id": "...", "client_secret": "..." }
+  ]
+}
+```
+
+- An authorization request selects an app by sending its name as `login_hint`.
+  Any other request uses the first app. Amazon Cognito passes `login_hint` on
+  to OIDC identity providers.
+- App names are 1 to 32 letters, digits, `.`, `-` and `_`.
+- The apps share the provider's issuer and callback URL. Register the callback
+  URL in every app.
+- `sub` doesn't depend on the app, so a user must have the same ID in all of
+  them. The broker can't check this. Facebook apps must belong to the same Meta
+  business.
 
 ### Reverse proxies
 
@@ -211,6 +247,10 @@ Each provider is a separate issuer at `{APP_OIDC_ISSUER}/providers/{name}`:
   following the OAuth 2.0 Security Best Current Practice (RFC 9700).
 - **Scopes:** `openid` (required), `profile` and `email`. Others are ignored.
 - **PKCE:** `S256`, optional for clients.
+- **Prompt:** the `prompt` values a provider accepts are passed on to it:
+  `none`, `consent` and `select_account` for Google. Other values are ignored.
+- **Login hint:** `login_hint` selects one of a provider's apps. It is not
+  passed on to the provider.
 - **Client authentication:** `client_secret_basic` and `client_secret_post`.
 - **Nonce:** required when the response includes an ID token from the
   authorization endpoint.
@@ -281,7 +321,7 @@ ______________________________________________________________________
     ├── config/          # Configuration loading and validation
     ├── handler/         # HTTP endpoints and debug pages
     ├── middleware/      # Request logging, rate limiting, security headers
-    ├── mockprovider/    # Fake Twitter/X, GitHub and Google servers
+    ├── mockprovider/    # Fake Twitter/X, GitHub, Google and Facebook servers
     ├── provider/        # Upstream OAuth providers
     ├── store/           # Authorization code storage (memory, Redis)
     └── token/           # JWT signing and verification

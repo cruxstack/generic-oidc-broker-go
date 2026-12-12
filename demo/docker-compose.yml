@@ -1,4 +1,4 @@
-# Offline demo: the broker with all three provider types backed by the mock
+# Offline demo: the broker with every provider type backed by the mock
 # provider. Start it with `make demo`, then open http://localhost:3000/debug/login.
 services:
   # Generates the token signing key on first start.
@@ -55,7 +55,14 @@ services:
           "callback_url": "http://localhost:3000/auth/google/callback",
           "auth_url": "http://localhost:9999/google/authorize",
           "token_url": "http://mock-provider:9999/google/token",
-          "user_url": "http://mock-provider:9999/google/userinfo"}]
+          "user_url": "http://mock-provider:9999/google/userinfo"},
+         {"name": "facebook",
+          "callback_url": "http://localhost:3000/auth/facebook/callback",
+          "auth_url": "http://localhost:9999/facebook/authorize",
+          "token_url": "http://mock-provider:9999/facebook/token",
+          "user_url": "http://mock-provider:9999/facebook/me",
+          "apps": [{"name": "shop", "client_id": "mock-facebook-shop", "client_secret": "mock-secret"},
+                   {"name": "blog", "client_id": "mock-facebook-blog", "client_secret": "mock-secret"}]}]
       APP_DEBUG_ENABLED: "true"
       APP_DEBUG_CLIENT_ID: demo-client
       APP_DEBUG_CLIENT_SECRET: demo-secret

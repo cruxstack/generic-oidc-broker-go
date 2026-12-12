@@ -28,7 +28,7 @@ var githubHeaders = http.Header{
 	"X-Github-Api-Version": {"2022-11-28"},
 }
 
-func fetchGitHubUser(ctx context.Context, client *http.Client, userURL string) (*user, error) {
+func fetchGitHubUser(ctx context.Context, a access, userURL string) (*user, error) {
 	var profile struct {
 		ID        int64  `json:"id"`
 		Login     string `json:"login"`
@@ -36,7 +36,7 @@ func fetchGitHubUser(ctx context.Context, client *http.Client, userURL string) (
 		Email     string `json:"email"`
 		AvatarURL string `json:"avatar_url"`
 	}
-	if err := getJSON(ctx, client, userURL, githubHeaders, &profile); err != nil {
+	if err := getJSON(ctx, a.client, userURL, githubHeaders, &profile); err != nil {
 		return nil, err
 	}
 
@@ -52,7 +52,7 @@ func fetchGitHubUser(ctx context.Context, client *http.Client, userURL string) (
 		u.ID = strconv.FormatInt(profile.ID, 10)
 	}
 
-	email, verified, err := githubPrimaryEmail(ctx, client, userURL+"/emails")
+	email, verified, err := githubPrimaryEmail(ctx, a.client, userURL+"/emails")
 	if err != nil {
 		return nil, err
 	}

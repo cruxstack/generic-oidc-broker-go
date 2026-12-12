@@ -55,7 +55,10 @@ func parseResponseType(raw string) (responseType, bool) {
 // authorizationRequest is a validated authorization request, kept in the
 // flow cookie while the user signs in at the provider.
 type authorizationRequest struct {
-	Provider      string       `json:"provider"`
+	Provider string `json:"provider"`
+	// App is the provider's OAuth app that the sign-in was started with,
+	// which must also complete it.
+	App           string       `json:"app,omitempty"`
 	ClientID      string       `json:"client_id"`
 	RedirectURI   string       `json:"redirect_uri"`
 	ResponseType  responseType `json:"response_type"`
@@ -71,6 +74,12 @@ type authorizationRequest struct {
 
 // Authorize handles GET /providers/{provider}/authorize. It validates the
 // client's request and sends the user to the provider to sign in.
+//
+// For a provider with several apps, login_hint names the app to sign in
+// with. It only chooses whose sign-in screen the user sees: every app
+// identifies the user by the same subject. Amazon Cognito passes login_hint
+// and prompt on to OIDC identity providers, which lets its clients choose
+// the app and ask for an account chooser.
 func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 	p := providerFrom(r)
 	query := r.URL.Query()
@@ -100,8 +109,10 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	app := p.AppFor(query.Get("login_hint"))
 	req := authorizationRequest{
 		Provider:     p.Name(),
+		App:          app.Name(),
 		ClientID:     client.ClientID,
 		RedirectURI:  redirectURI,
 		ResponseType: rt,
@@ -124,7 +135,7 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, p.AuthCodeURL(state, verifier), http.StatusFound)
+	http.Redirect(w, r, app.AuthCodeURL(state, verifier, query.Get("prompt")), http.StatusFound)
 }
 
 // readAuthorizationParams validates and copies the request parameters other

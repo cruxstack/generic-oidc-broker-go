@@ -2,6 +2,8 @@ package handler
 
 import (
 	"crypto/rand"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,9 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
+
+	"github.com/cruxstack/generic-oidc-broker/internal/config"
+	"github.com/cruxstack/generic-oidc-broker/internal/provider"
 )
 
 func TestParseResponseType(t *testing.T) {
@@ -109,7 +115,63 @@ func TestReadClientCredentials(t *testing.T) {
 func TestClientErrorFor(t *testing.T) {
 	assert.Equal(t, "access_denied", clientErrorFor("access_denied"))
 	assert.Equal(t, "temporarily_unavailable", clientErrorFor("temporarily_unavailable"))
+	assert.Equal(t, "login_required", clientErrorFor("login_required"))
 	assert.Equal(t, "server_error", clientErrorFor("invalid_client"))
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Only the app that started a sign-in may redeem the provider's code. If it
+// has been removed from the configuration, no other app is tried.
+func TestCallback_RejectsSignInStartedWithARemovedApp(t *testing.T) {
+	const redirectURI = "https://app.example.com/callback"
+	cfg := &config.Config{
+		Issuer:        "https://broker.example.com",
+		Clients:       []config.Client{{ClientID: "app", ClientSecret: "s", RedirectURIs: []string{redirectURI}}},
+		SessionSecret: strings.Repeat("s", config.MinSessionSecretLength),
+	}
+	upstream := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("no request may reach the provider")
+		return nil, errors.New("blocked")
+	})}
+	providers, err := provider.NewRegistry([]config.Provider{{
+		Name:        "google",
+		Type:        "google",
+		CallbackURL: "https://broker.example.com/auth/google/callback",
+		Apps:        []config.App{{Name: "alpha", ClientID: "id", ClientSecret: "s"}},
+	}}, upstream)
+	require.NoError(t, err)
+	h, err := New(cfg, providers, nil, nil, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+
+	started := httptest.NewRecorder()
+	require.NoError(t, h.flows.add(started, httptest.NewRequest(http.MethodGet, "/", nil), "provider-state", authorizationRequest{
+		Provider:     "google",
+		App:          "removed",
+		ClientID:     "app",
+		RedirectURI:  redirectURI,
+		ResponseType: responseType{Code: true},
+		State:        "client-state",
+		CreatedAt:    time.Now(),
+	}))
+
+	router := chi.NewRouter()
+	router.With(h.WithProvider).Get("/auth/{provider}/callback", h.Callback)
+	req := httptest.NewRequest(http.MethodGet, "/auth/google/callback?state=provider-state&code=x", nil)
+	for _, c := range started.Result().Cookies() {
+		req.AddCookie(c)
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusFound, rec.Code)
+	location, err := url.Parse(rec.Header().Get("Location"))
+	require.NoError(t, err)
+	assert.Equal(t, redirectURI, location.Scheme+"://"+location.Host+location.Path)
+	assert.Equal(t, "server_error", location.Query().Get("error"))
+	assert.Equal(t, "client-state", location.Query().Get("state"))
 }
 
 // requestWithCookies returns a request carrying the cookies rec set.
@@ -186,6 +248,7 @@ func largeRequest(createdAt time.Time, n int) authorizationRequest {
 func TestFlowCookie_FitsTheLargestAllowedRequest(t *testing.T) {
 	f, now := newTestFlowCookie(t)
 	req := largeRequest(*now, maxStateLength)
+	req.App = strings.Repeat("a", 32) // the longest app name the configuration allows
 	req.Nonce = strings.Repeat("n", maxNonceLength)
 	req.RedirectURI += "?" + strings.Repeat("q", 200)
 	req.CodeChallenge = oauth2.S256ChallengeFromVerifier("v")

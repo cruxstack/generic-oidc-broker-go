@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"net/url"
 
 	"golang.org/x/oauth2"
@@ -23,7 +22,7 @@ var twitterKind = kind{
 	fetchUser: fetchTwitterUser,
 }
 
-func fetchTwitterUser(ctx context.Context, client *http.Client, userURL string) (*user, error) {
+func fetchTwitterUser(ctx context.Context, a access, userURL string) (*user, error) {
 	u, err := url.Parse(userURL)
 	if err != nil {
 		return nil, fmt.Errorf("parsing user URL: %w", err)
@@ -40,7 +39,7 @@ func fetchTwitterUser(ctx context.Context, client *http.Client, userURL string) 
 			ProfileImageURL string `json:"profile_image_url"`
 		} `json:"data"`
 	}
-	if err := getJSON(ctx, client, u.String(), nil, &resp); err != nil {
+	if err := getJSON(ctx, a.client, u.String(), nil, &resp); err != nil {
 		return nil, err
 	}
 	return &user{

@@ -74,6 +74,24 @@ func TestParse_Values(t *testing.T) {
 	assert.False(t, cfg.Providers[0].SubjectPrefixed())
 }
 
+func TestParse_ProviderApps(t *testing.T) {
+	values := validSettings()
+	values["APP_PROVIDERS"] = `[{"name":"google","prefix_subject":false,"callback_url":"https://broker.example.com/auth/google/callback",
+		"apps":[{"name":"shop.example","client_id":"id-1","client_secret":"s-1"},{"name":"blog","client_id":"id-2","client_secret":"s-2"}]}]`
+
+	cfg, err := parse(settings(t, values))
+	require.NoError(t, err)
+	require.NoError(t, cfg.Validate())
+
+	assert.Equal(t, []App{
+		{Name: "shop.example", ClientID: "id-1", ClientSecret: "s-1"},
+		{Name: "blog", ClientID: "id-2", ClientSecret: "s-2"},
+	}, cfg.Providers[0].Apps)
+	logged := cfg.LogValue().String()
+	assert.Contains(t, logged, "google (google: shop.example, blog)")
+	assert.NotContains(t, logged, "s-1", "secrets are not logged")
+}
+
 func TestParse_SecureCookieDefaultsToFalseForHTTP(t *testing.T) {
 	values := validSettings()
 	values["APP_OIDC_ISSUER"] = "http://localhost:3000"
@@ -199,6 +217,25 @@ func TestValidate(t *testing.T) {
 		{"duplicate provider", func(c *Config) { c.Providers = append(c.Providers, c.Providers[0]) }, "duplicate name"},
 		{"provider credentials", func(c *Config) { c.Providers[0].ClientSecret = "" }, "client_secret are required"},
 		{"provider callback", func(c *Config) { c.Providers[0].CallbackURL = "" }, "callback_url"},
+		{"provider apps with credentials", func(c *Config) {
+			c.Providers[0].Apps = []App{{Name: "a", ClientID: "id", ClientSecret: "s"}}
+		}, "not both"},
+		{"provider app name", func(c *Config) {
+			c.Providers[0].ClientID, c.Providers[0].ClientSecret = "", ""
+			c.Providers[0].Apps = []App{{Name: "a b", ClientID: "id", ClientSecret: "s"}}
+		}, "apps[0]: name"},
+		{"provider app name length", func(c *Config) {
+			c.Providers[0].ClientID, c.Providers[0].ClientSecret = "", ""
+			c.Providers[0].Apps = []App{{Name: strings.Repeat("a", 33), ClientID: "id", ClientSecret: "s"}}
+		}, "apps[0]: name"},
+		{"duplicate provider app", func(c *Config) {
+			c.Providers[0].ClientID, c.Providers[0].ClientSecret = "", ""
+			c.Providers[0].Apps = []App{{Name: "a", ClientID: "id", ClientSecret: "s"}, {Name: "a", ClientID: "id2", ClientSecret: "s"}}
+		}, "apps[1]: duplicate name"},
+		{"provider app credentials", func(c *Config) {
+			c.Providers[0].ClientID, c.Providers[0].ClientSecret = "", ""
+			c.Providers[0].Apps = []App{{Name: "a", ClientID: "id"}}
+		}, "apps[0]: client_id and client_secret are required"},
 		{"provider override URL", func(c *Config) { c.Providers[0].TokenURL = "ftp://x" }, "token_url"},
 		{"proxy CIDR", func(c *Config) { c.ClientIP.TrustedProxyCIDRs = []string{"10.0.0.1"} }, "APP_TRUSTED_PROXY_CIDRS"},
 		{"proxy count with header", func(c *Config) { c.ClientIP.TrustedProxyCount = 1; c.ClientIP.Header = "X-Real-IP" }, "cannot be combined"},

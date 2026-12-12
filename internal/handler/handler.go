@@ -5,7 +5,8 @@
 //
 //  1. The client sends the user to /providers/{provider}/authorize. The
 //     request is validated and kept in an encrypted cookie, and the user is
-//     redirected to the upstream provider.
+//     redirected to the upstream provider. A provider with several OAuth
+//     apps uses the one named by login_hint.
 //  2. The provider returns the user to /auth/{provider}/callback. The broker
 //     redeems the provider's code for the user's profile and redirects the
 //     user back to the client with an authorization code and/or ID token.
