@@ -176,6 +176,9 @@ JSON, no authentication. Local mode listens on loopback unless told otherwise.
 | `GET`, `PUT /admin/faults`                      | `{"cognito": ["ListUsers"], "providers": {"google": ["token"]}}` |
 | `POST /admin/reset`                             | Empty the pools and added people, rotate keys; keeps the certificate |
 
+`issued_at` is an RFC 3339 time, such as `2026-01-31T00:00:00Z`; it backdates
+the tokens, to test expiry.
+
 Provider faults: `token`, `userinfo`, and `rate_limit` (Facebook Graph
 lookups). Cognito faults make the listed actions answer
 `TooManyRequestsException`.
