@@ -4,21 +4,27 @@ COMPOSE := docker compose -f demo/docker-compose.yml
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build run dev test check fmt fmt-check vet lint vuln tidy clean gen-key \
-	docker-build docker-run demo demo-up demo-down demo-logs demo-restart
+.PHONY: help build run local dev test check fmt fmt-check vet lint vuln tidy clean gen-key \
+	docker-build docker-build-local docker-run demo demo-up demo-down demo-logs demo-restart
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-build: ## Build the broker and mock provider into bin/
+# Local mode keeps its state here between runs of `make local` and `make dev`.
+LOCAL_STATE_DIR ?= .local/state
+
+build: ## Build the broker and local mode into bin/
 	$(GO) build -trimpath -o bin/ ./cmd/...
 
 run: ## Run the broker (reads .env and .env.local)
 	$(GO) run ./cmd/broker
 
-dev: ## Run the broker with live reload (requires air)
+local: ## Run local mode: the broker with stand-in providers and Cognito
+	LOCAL_STATE_DIR=$(LOCAL_STATE_DIR) $(GO) run ./cmd/broker-local
+
+dev: ## Run local mode with live reload (requires air)
 	@command -v air >/dev/null || { echo "air is not installed: https://github.com/air-verse/air"; exit 1; }
-	air
+	LOCAL_STATE_DIR=$(LOCAL_STATE_DIR) air
 
 test: ## Run all tests with the race detector
 	$(GO) test -race ./...
@@ -54,20 +60,23 @@ gen-key: ## Generate a development signing key at testdata/private.pem
 docker-build: ## Build the broker image
 	docker build -t $(IMAGE) .
 
+docker-build-local: ## Build the local mode image
+	docker build --target local -t $(IMAGE)-local .
+
 docker-run: ## Run the broker image with .env
 	docker run --rm -p 3000:3000 --env-file .env $(IMAGE)
 
-demo: demo-up ## Start the offline demo
+demo: demo-up ## Start the offline demo (local mode in a container)
 	@echo ""
-	@echo "  Debug login:    http://localhost:3000/debug/login"
-	@echo "  Mock provider:  http://localhost:9999"
+	@echo "  Local mode:   https://localhost:9443"
+	@echo "  Debug login:  https://localhost:9443/debug/login"
 	@echo ""
 	@echo "  make demo-logs to follow logs, make demo-down to stop"
 
-demo-up: ## Start the demo containers
+demo-up: ## Start the demo container
 	$(COMPOSE) up --build -d
 
-demo-down: ## Stop the demo and remove its volumes
+demo-down: ## Stop the demo and delete its state
 	$(COMPOSE) down -v
 
 demo-logs: ## Follow the demo logs

@@ -7,4 +7,5 @@
 testdata/
 bin/
 tmp/
+.local/
 dist/

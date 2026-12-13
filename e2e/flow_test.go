@@ -22,28 +22,28 @@ func TestCodeFlow(t *testing.T) {
 		user     string
 		want     map[string]any
 	}{
-		{"twitter", "1001", map[string]any{
+		{"twitter", "alice", map[string]any{
 			"sub": "twitter:1001", "name": "Alice Demo", "preferred_username": "alice_demo",
 			"picture": "https://example.com/avatars/alice.png",
 		}},
-		{"github", "1002", map[string]any{
+		{"github", "bob", map[string]any{
 			"sub": "github:1002", "name": "Bob Tester", "preferred_username": "bob_test",
 			"picture": "https://example.com/avatars/bob.png", "email": "bob@example.com", "email_verified": true,
 		}},
-		{"google", "1001", map[string]any{
+		{"google", "alice", map[string]any{
 			"sub": "google:1001", "name": "Alice Demo",
 			"picture": "https://example.com/avatars/alice.png", "email": "alice@example.com", "email_verified": true,
 		}},
-		{"github", "1003", map[string]any{
+		{"github", "charlie", map[string]any{
 			"sub": "github:1003", "name": "Charlie Dev", "preferred_username": "charlie_dev",
 			"picture": "https://example.com/avatars/charlie.png", "email": "charlie@example.com", "email_verified": false,
 		}},
-		{"twitter-raw", "1001", map[string]any{
+		{"twitter-raw", "alice", map[string]any{
 			"sub": "1001", "name": "Alice Demo", "preferred_username": "alice_demo",
 			"picture": "https://example.com/avatars/alice.png",
 		}},
-		{"facebook", "1001", map[string]any{
-			"sub": "facebook:business-1001", "name": "Alice Demo",
+		{"facebook", "alice", map[string]any{
+			"sub": "facebook:" + testutil.FacebookBusinessToken("alice"), "name": "Alice Demo",
 			"picture": "https://example.com/avatars/alice.png", "email": "alice@example.com", "email_verified": false,
 		}},
 	}
@@ -80,13 +80,13 @@ func TestCodeFlow_AppsShareSubjects(t *testing.T) {
 
 	for provider, want := range map[string]string{
 		"google-apps": "google-apps:1002",
-		"facebook":    "facebook:business-1002",
+		"facebook":    "facebook:" + testutil.FacebookBusinessToken("bob"),
 	} {
 		t.Run(provider, func(t *testing.T) {
 			for _, app := range []string{"alpha", "beta"} {
 				params := s.AuthParams()
 				params.Set("login_hint", app)
-				redirect := testutil.NewBrowser(t).Login(s, provider, params, "1002")
+				redirect := testutil.NewBrowser(t).Login(s, provider, params, "bob")
 
 				idToken, _ := s.RedeemCode(t, provider, redirect.Query().Get("code"))
 				assert.Equal(t, want, s.VerifyIDToken(t, provider, idToken)["sub"], "app %s", app)
@@ -115,7 +115,7 @@ func TestCodeFlow_LongClientStates(t *testing.T) {
 		{secondAuth, second.Get("state")},
 		{firstAuth, first.Get("state")},
 	} {
-		callback := b.SignIn(tt.authorize, "1001")
+		callback := b.SignIn(tt.authorize, "alice")
 		require.Equal(t, http.StatusFound, callback.StatusCode, callback.Text)
 		params := callback.Location().Query()
 		assert.Equal(t, tt.state, params.Get("state"))
@@ -130,7 +130,7 @@ func TestImplicitFlow(t *testing.T) {
 	params := s.AuthParams()
 	params.Set("response_type", "id_token")
 
-	redirect := testutil.NewBrowser(t).Login(s, "google", params, "1001")
+	redirect := testutil.NewBrowser(t).Login(s, "google", params, "alice")
 
 	assert.Empty(t, redirect.RawQuery, "an ID token must never be sent in the query")
 	got := testutil.ResponseParams(t, redirect)
@@ -148,7 +148,7 @@ func TestHybridFlow(t *testing.T) {
 	params := s.AuthParams()
 	params.Set("response_type", "code id_token")
 
-	redirect := testutil.NewBrowser(t).Login(s, "github", params, "1001")
+	redirect := testutil.NewBrowser(t).Login(s, "github", params, "alice")
 
 	got := testutil.ResponseParams(t, redirect)
 	require.NotEmpty(t, got.Get("code"))
@@ -171,7 +171,7 @@ func TestStateWithSpecialCharactersRoundTrips(t *testing.T) {
 		params.Set("state", state)
 		params.Set("response_type", responseType)
 
-		redirect := testutil.NewBrowser(t).Login(s, "twitter", params, "1001")
+		redirect := testutil.NewBrowser(t).Login(s, "twitter", params, "alice")
 		assert.Equal(t, state, testutil.ResponseParams(t, redirect).Get("state"), responseType)
 	}
 }
@@ -192,7 +192,7 @@ func TestConcurrentSignInsInOneBrowser(t *testing.T) {
 		authorize *testutil.Response
 		state     string
 	}{{secondAuthorize, "second"}, {firstAuthorize, "first"}} {
-		callback := browser.SignIn(step.authorize, "1001")
+		callback := browser.SignIn(step.authorize, "alice")
 		require.Equal(t, http.StatusFound, callback.StatusCode, callback.Text)
 		query := callback.Location().Query()
 		assert.Equal(t, step.state, query.Get("state"))
@@ -284,7 +284,7 @@ func TestCallback_CannotBeReplayed(t *testing.T) {
 	browser := testutil.NewBrowser(t)
 
 	authorize := browser.Authorize(s, "github", s.AuthParams())
-	callback := browser.SignIn(authorize, "1001")
+	callback := browser.SignIn(authorize, "alice")
 	require.Equal(t, http.StatusFound, callback.StatusCode)
 
 	replay := browser.Get(callback.Request.URL.String())
@@ -299,7 +299,7 @@ func TestCallback_CannotBeReplayedWithACopiedCookie(t *testing.T) {
 
 	authorize := browser.Authorize(s, "github", s.AuthParams())
 	copied := browser.Fork(s)
-	callback := browser.SignIn(authorize, "1001")
+	callback := browser.SignIn(authorize, "alice")
 	require.Equal(t, http.StatusFound, callback.StatusCode)
 
 	replay := copied.Get(callback.Request.URL.String())

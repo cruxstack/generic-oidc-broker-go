@@ -34,7 +34,7 @@ func TestDebugPages(t *testing.T) {
 	require.NotEmpty(t, signInURL, "the login page must link to a GitHub sign-in")
 	assert.Regexp(t, `/providers/google-apps/authorize\?[^"]*login_hint=beta`, login.Text, "each app of a provider has a link")
 
-	callback := browser.SignIn(browser.Get(signInURL), "1001")
+	callback := browser.SignIn(browser.Get(signInURL), "alice")
 	require.Equal(t, http.StatusFound, callback.StatusCode, callback.Text)
 	require.Equal(t, "/debug/callback", callback.Location().Path)
 

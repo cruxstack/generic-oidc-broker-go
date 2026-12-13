@@ -11,6 +11,7 @@ import (
 
 	"github.com/cruxstack/generic-oidc-broker/e2e/testutil"
 	"github.com/cruxstack/generic-oidc-broker/internal/config"
+	"github.com/cruxstack/generic-oidc-broker/internal/mockprovider"
 )
 
 func TestAuthorize_RedirectsToProvider(t *testing.T) {
@@ -23,7 +24,7 @@ func TestAuthorize_RedirectsToProvider(t *testing.T) {
 
 			loc := resp.Location()
 			query := loc.Query()
-			assert.Equal(t, "/"+provider+"/authorize", loc.Path)
+			assert.Equal(t, mockprovider.Endpoints[provider].Authorize, loc.Path)
 			assert.Equal(t, provider+"-client", query.Get("client_id"))
 			assert.Equal(t, s.URL+"/auth/"+provider+"/callback", query.Get("redirect_uri"))
 			assert.NotEmpty(t, query.Get("state"))

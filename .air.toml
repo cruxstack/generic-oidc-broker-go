@@ -1,10 +1,10 @@
-# Live reload for `make dev` (https://github.com/air-verse/air).
+# Live reload of local mode for `make dev` (https://github.com/air-verse/air).
 root = "."
 tmp_dir = "tmp"
 
 [build]
-cmd = "go build -o ./tmp/broker ./cmd/broker"
-bin = "./tmp/broker"
+cmd = "go build -o ./tmp/broker-local ./cmd/broker-local"
+bin = "./tmp/broker-local"
 include_ext = ["go", "html"]
 exclude_dir = [".git", "bin", "demo", "e2e", "tmp"]
 exclude_regex = ["_test\\.go$"]

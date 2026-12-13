@@ -53,5 +53,5 @@ jobs:
         run: make build
       - name: Build broker image
         run: docker build --target broker .
-      - name: Build mock provider image
-        run: docker build --target mock-provider .
+      - name: Build local mode image
+        run: docker build --target local .

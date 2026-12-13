@@ -1,78 +1,18 @@
-# Offline demo: the broker with every provider type backed by the mock
-# provider. Start it with `make demo`, then open http://localhost:3000/debug/login.
+# Offline demo: local mode, which runs the broker with stand-ins for every
+# identity provider and an Amazon Cognito user pool emulator. Start it with
+# `make demo`, then open https://localhost:9443.
 services:
-  # Generates the token signing key on first start.
-  keys:
-    image: alpine:3.24
-    command:
-      - sh
-      - -c
-      - |
-        if [ ! -f /keys/private.pem ]; then
-          apk add --no-cache openssl >/dev/null
-          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out /keys/private.pem
-          chmod 644 /keys/private.pem
-        fi
-    volumes:
-      - keys:/keys
-
-  mock-provider:
+  local:
     build:
       context: ..
-      target: mock-provider
+      target: local
     ports:
-      - "9999:9999"
-
-  broker:
-    build:
-      context: ..
-      target: broker
-    ports:
-      - "3000:3000"
+      - "127.0.0.1:9443:9443"
     environment:
-      APP_LOG_LEVEL: debug
-      APP_OIDC_ISSUER: http://localhost:3000
-      APP_SESSION_SECRET: demo-session-secret-not-for-production
-      APP_KEY_ID: demo-key
-      APP_KEY_PRIVATE_PEM_PATH: /keys/private.pem
-      APP_OIDC_CLIENTS: >-
-        [{"client_id": "demo-client", "client_secret": "demo-client-secret-not-for-production",
-          "redirect_uris": ["http://localhost:3000/debug/callback"]}]
-      # Browsers reach the mock at localhost:9999; the broker reaches it at
-      # mock-provider:9999 on the compose network.
-      APP_PROVIDERS: >-
-        [{"name": "twitter", "client_id": "mock-twitter", "client_secret": "mock-secret",
-          "callback_url": "http://localhost:3000/auth/twitter/callback",
-          "auth_url": "http://localhost:9999/twitter/authorize",
-          "token_url": "http://mock-provider:9999/twitter/token",
-          "user_url": "http://mock-provider:9999/twitter/user"},
-         {"name": "github", "client_id": "mock-github", "client_secret": "mock-secret",
-          "callback_url": "http://localhost:3000/auth/github/callback",
-          "auth_url": "http://localhost:9999/github/authorize",
-          "token_url": "http://mock-provider:9999/github/token",
-          "user_url": "http://mock-provider:9999/github/user"},
-         {"name": "google", "client_id": "mock-google", "client_secret": "mock-secret",
-          "callback_url": "http://localhost:3000/auth/google/callback",
-          "auth_url": "http://localhost:9999/google/authorize",
-          "token_url": "http://mock-provider:9999/google/token",
-          "user_url": "http://mock-provider:9999/google/userinfo"},
-         {"name": "facebook",
-          "callback_url": "http://localhost:3000/auth/facebook/callback",
-          "auth_url": "http://localhost:9999/facebook/authorize",
-          "token_url": "http://mock-provider:9999/facebook/token",
-          "user_url": "http://mock-provider:9999/facebook/me",
-          "apps": [{"name": "shop", "client_id": "mock-facebook-shop", "client_secret": "mock-secret"},
-                   {"name": "blog", "client_id": "mock-facebook-blog", "client_secret": "mock-secret"}]}]
-      APP_DEBUG_ENABLED: "true"
-      APP_DEBUG_CLIENT_ID: demo-client
-      APP_DEBUG_CLIENT_SECRET: demo-client-secret-not-for-production
+      LOCAL_PUBLIC_URL: https://localhost:9443
+      LOCAL_LOG_LEVEL: debug
     volumes:
-      - keys:/keys:ro
-    depends_on:
-      keys:
-        condition: service_completed_successfully
-      mock-provider:
-        condition: service_healthy
+      - state:/var/lib/broker-local
 
 volumes:
-  keys:
+  state:

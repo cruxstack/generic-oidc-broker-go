@@ -32,13 +32,36 @@ lets those services use them anyway:
 
 ## Quick start
 
-Try the whole flow locally with mock providers:
+Try the whole flow offline:
 
 ```bash
 make demo
 ```
 
-Then open <http://localhost:3000/debug/login>. See [demo/README.md](demo/README.md).
+Then open <https://localhost:9443>. See [demo/README.md](demo/README.md).
+
+## Local mode
+
+A separate binary and image that runs the broker with stand-ins for Google,
+Facebook, X, Sign in with Apple and GitHub, plus an Amazon Cognito user pool
+emulator, in one process on one port. It replaces those services in
+development and tests, and calls nothing outside the process.
+
+```bash
+make local   # https://localhost:9443; `make dev` reloads on change
+```
+
+```
+browser, app ──▶ :9443 ─┬─ Cognito managed login, cognito-idp API, JWKS
+                        ├─ broker (/providers/*)
+                        └─ stand-ins (/idp/*) ◀── broker and Cognito, in-process
+```
+
+Settings are `LOCAL_*` variables plus an optional JSON file for people, apps,
+broker providers and pools. It does not model passwords, MFA, SMS, Lambda
+triggers or account linking. See [docs/local-mode.md](docs/local-mode.md) for
+settings, defaults, admin routes and every known difference from the real
+services.
 
 ## Deployment
 
@@ -343,15 +366,18 @@ ______________________________________________________________________
 ```
 ├── cmd/
 │   ├── broker/          # Broker entry point
-│   └── mock-provider/   # Mock OAuth provider for the demo
-├── demo/                # Docker Compose demo
+│   └── broker-local/    # Local mode entry point
+├── demo/                # Docker Compose demo of local mode
+├── docs/                # Local mode guide
 ├── e2e/                 # End-to-end tests against the real router
 └── internal/
     ├── app/             # Assembles the broker from its configuration
     ├── config/          # Configuration loading and validation
     ├── handler/         # HTTP endpoints and debug pages
+    ├── local/           # Local mode: settings, wiring, admin routes
+    │   └── cognito/     # Amazon Cognito user pool emulator
     ├── middleware/      # Request logging, rate limiting, security headers
-    ├── mockprovider/    # Fake Twitter/X, GitHub, Google and Facebook servers
+    ├── mockprovider/    # Provider stand-ins: Google, Facebook, X, Apple, GitHub
     ├── provider/        # Upstream OAuth providers
     ├── store/           # Authorization code storage (memory, Redis)
     └── token/           # JWT signing and verification
@@ -360,9 +386,15 @@ ______________________________________________________________________
 ## Running locally
 
 ```bash
+make local   # local mode, no setup; `make dev` reloads on change
+```
+
+To run the production broker against real providers:
+
+```bash
 cp .env.example .env   # then fill in the blanks
 make gen-key           # writes testdata/private.pem for APP_KEY_PRIVATE_PEM_PATH
-make run               # or `make dev` for live reload with air
+make run
 ```
 
 ## Checks
