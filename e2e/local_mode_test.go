@@ -198,6 +198,46 @@ func TestLocal_BrokerSubjectWithoutPrefix(t *testing.T) {
 	assert.Equal(t, id, identities[0].(map[string]any)["userId"])
 }
 
+// A page on another origin can redeem a code, call the API and read the
+// pool's keys, as a browser app does. The admin routes allow no origin.
+func TestLocal_CrossOriginRequests(t *testing.T) {
+	l := testutil.NewLocal(t)
+	do := func(method, path string, header http.Header) *http.Response {
+		req, err := http.NewRequest(method, l.PlainURL+path, nil)
+		require.NoError(t, err)
+		req.Header = header
+		req.Header.Set("Origin", "http://localhost:5173")
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		return resp
+	}
+
+	const requested = "content-type,x-amz-target,x-amz-user-agent"
+	for _, path := range []string{"/", "/oauth2/token"} {
+		preflight := do(http.MethodOptions, path, http.Header{
+			"Access-Control-Request-Method":  {http.MethodPost},
+			"Access-Control-Request-Headers": {requested},
+		})
+		assert.Equal(t, http.StatusNoContent, preflight.StatusCode, path)
+		assert.Equal(t, "*", preflight.Header.Get("Access-Control-Allow-Origin"), path)
+		assert.Equal(t, requested, preflight.Header.Get("Access-Control-Allow-Headers"), path)
+	}
+
+	for path, method := range map[string]string{
+		"/":             http.MethodPost,
+		"/oauth2/token": http.MethodPost,
+		"/" + testutil.LocalPool + "/.well-known/jwks.json": http.MethodGet,
+	} {
+		resp := do(method, path, http.Header{})
+		assert.Equal(t, "*", resp.Header.Get("Access-Control-Allow-Origin"), path)
+	}
+
+	admin := do(http.MethodGet, "/admin/people", http.Header{})
+	assert.Equal(t, http.StatusOK, admin.StatusCode)
+	assert.Empty(t, admin.Header.Get("Access-Control-Allow-Origin"))
+}
+
 // The broker's debug page signs in through Cognito, which signs in through
 // the broker: local mode exercises the whole chain.
 func TestLocal_DebugPageThroughCognito(t *testing.T) {

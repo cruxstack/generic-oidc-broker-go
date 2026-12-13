@@ -139,6 +139,7 @@ at a real provider.
 | JWKS                 | `{public URL}/us-east-1_LocalPool/.well-known/jwks.json`, also over plain HTTP |
 | cognito-idp API      | Endpoint `http://localhost:9443`, any region and credentials           |
 | Broker issuer        | `{public URL}/providers/{name}`                                        |
+| Browser apps         | Cognito's endpoints (`/oauth2/*`, the API, pool metadata) allow any origin; the admin routes allow none |
 
 ```go
 api := cognitoidentityprovider.New(cognitoidentityprovider.Options{

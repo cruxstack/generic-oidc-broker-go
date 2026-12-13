@@ -26,20 +26,47 @@ func (s *stack) awsServices() map[string]awsService {
 func (l *Local) routes(s *stack) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", l.index)
-	mux.HandleFunc("POST /{$}", s.serveAWS)
+	mux.Handle("POST /{$}", withCORS(http.HandlerFunc(s.serveAWS)))
+	mux.Handle("OPTIONS /{$}", withCORS(http.NotFoundHandler()))
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 
 	hostedUI := s.cognito.Handler()
-	for _, path := range []string{"/oauth2/", "/login", "/logout", "/error"} {
+	for _, path := range []string{"/login", "/logout", "/error"} {
 		mux.Handle(path, hostedUI)
 	}
+	mux.Handle("/oauth2/", withCORS(hostedUI))
 	for _, id := range s.cognito.PoolIDs() {
-		mux.Handle("GET /"+id+"/.well-known/", hostedUI)
+		mux.Handle("GET /"+id+"/.well-known/", withCORS(hostedUI))
 	}
 	mux.Handle("/idp/", http.StripPrefix("/idp", s.standins.Handler()))
 	mux.Handle("/admin/", l.admin(s))
 	mux.Handle("/", withNotice(s.broker.Handler))
 	return mux
+}
+
+// withCORS lets a page on any origin call Cognito's endpoints, as a browser
+// app does when it redeems a code or calls the API. The admin routes are
+// left out, so that no page can read or change local mode's state.
+func withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Origin") == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		h := w.Header()
+		h.Set("Access-Control-Allow-Origin", "*")
+		h.Set("Access-Control-Expose-Headers", "x-amzn-RequestId, x-amzn-ErrorType, x-amzn-ErrorMessage, Date")
+		if r.Method != http.MethodOptions || r.Header.Get("Access-Control-Request-Method") == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		if requested := r.Header.Get("Access-Control-Request-Headers"); requested != "" {
+			h.Set("Access-Control-Allow-Headers", requested)
+		}
+		h.Set("Access-Control-Max-Age", "600")
+		w.WriteHeader(http.StatusNoContent)
+	})
 }
 
 func (s *stack) serveAWS(w http.ResponseWriter, r *http.Request) {

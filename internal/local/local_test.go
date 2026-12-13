@@ -153,6 +153,41 @@ func TestWithNotice(t *testing.T) {
 	}
 }
 
+// Cognito's endpoints answer pages on other origins. A request without an
+// Origin passes through untouched, and a preflight never reaches the handler.
+func TestWithCORS(t *testing.T) {
+	called := 0
+	h := withCORS(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		called++
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	send := func(method string, header http.Header) *recorder {
+		rec := newRecorder()
+		h.ServeHTTP(rec, &http.Request{Method: method, URL: &url.URL{Path: "/"}, Header: header})
+		return rec
+	}
+
+	rec := send(http.MethodPost, http.Header{})
+	assert.Equal(t, http.StatusTeapot, rec.status)
+	assert.Empty(t, rec.header.Get("Access-Control-Allow-Origin"))
+
+	rec = send(http.MethodPost, http.Header{"Origin": {"http://localhost:5173"}})
+	assert.Equal(t, http.StatusTeapot, rec.status)
+	assert.Equal(t, "*", rec.header.Get("Access-Control-Allow-Origin"))
+	assert.Contains(t, rec.header.Get("Access-Control-Expose-Headers"), "x-amzn-ErrorType")
+
+	rec = send(http.MethodOptions, http.Header{
+		"Origin":                         {"http://localhost:5173"},
+		"Access-Control-Request-Method":  {"POST"},
+		"Access-Control-Request-Headers": {"content-type,x-amz-target"},
+	})
+	assert.Equal(t, http.StatusNoContent, rec.status)
+	assert.Equal(t, "*", rec.header.Get("Access-Control-Allow-Origin"))
+	assert.Contains(t, rec.header.Get("Access-Control-Allow-Methods"), "POST")
+	assert.Equal(t, "content-type,x-amz-target", rec.header.Get("Access-Control-Allow-Headers"))
+	assert.Equal(t, 2, called)
+}
+
 // Codes go to the SMTP server when one is set.
 func TestSMTPMailer(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
