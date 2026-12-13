@@ -39,13 +39,30 @@ type App struct {
 	codes   store.AuthCodes
 }
 
+// Option changes how New builds the broker.
+type Option func(*options)
+
+type options struct {
+	httpClient *http.Client
+}
+
+// WithHTTPClient makes the broker's requests to providers, and the debug
+// pages' requests, with c. Local mode uses it to serve them in-process.
+func WithHTTPClient(c *http.Client) Option {
+	return func(o *options) { o.httpClient = c }
+}
+
 // New validates cfg and builds the broker.
-func New(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*App, error) {
+func New(ctx context.Context, cfg *config.Config, logger *slog.Logger, opts ...Option) (*App, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid configuration: %w", err)
 	}
+	o := options{httpClient: &http.Client{Timeout: providerRequestTimeout}}
+	for _, opt := range opts {
+		opt(&o)
+	}
 
-	providers, err := provider.NewRegistry(cfg.Providers, &http.Client{Timeout: providerRequestTimeout})
+	providers, err := provider.NewRegistry(cfg.Providers, o.httpClient)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +78,11 @@ func New(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*App, er
 	if err != nil {
 		return nil, err
 	}
-	h, err := handler.New(cfg, providers, tokens, codes, logger)
+	var handlerOpts []handler.Option
+	if len(opts) > 0 {
+		handlerOpts = append(handlerOpts, handler.WithHTTPClient(o.httpClient))
+	}
+	h, err := handler.New(cfg, providers, tokens, codes, logger, handlerOpts...)
 	if err != nil {
 		_ = codes.Close()
 		return nil, err

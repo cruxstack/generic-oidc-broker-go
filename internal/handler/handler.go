@@ -62,13 +62,21 @@ type Handler struct {
 	debugClient *http.Client
 }
 
+// Option changes a Handler.
+type Option func(*Handler)
+
+// WithHTTPClient makes the debug pages' requests with c.
+func WithHTTPClient(c *http.Client) Option {
+	return func(h *Handler) { h.debugClient = c }
+}
+
 // New returns a Handler. cfg must be valid.
-func New(cfg *config.Config, providers *provider.Registry, tokens *token.Service, codes store.AuthCodes, logger *slog.Logger) (*Handler, error) {
+func New(cfg *config.Config, providers *provider.Registry, tokens *token.Service, codes store.AuthCodes, logger *slog.Logger, opts ...Option) (*Handler, error) {
 	flows, err := newFlowCookie(cfg.SessionSecret, cfg.SessionSecureCookie)
 	if err != nil {
 		return nil, err
 	}
-	return &Handler{
+	h := &Handler{
 		cfg:           cfg,
 		providers:     providers,
 		tokens:        tokens,
@@ -78,7 +86,11 @@ func New(cfg *config.Config, providers *provider.Registry, tokens *token.Service
 		tokenFailures: middleware.NewLimiter(maxInvalidAccessTokens, invalidAccessTokenWindow),
 		logger:        logger,
 		debugClient:   &http.Client{Timeout: 10 * time.Second},
-	}, nil
+	}
+	for _, opt := range opts {
+		opt(h)
+	}
+	return h, nil
 }
 
 // Health handles GET /health.
