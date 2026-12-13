@@ -13,11 +13,13 @@ import (
 
 var indexBody = template.Must(template.New("index").Parse(`
 <h1>Local mode</h1>
-<p class="muted">The broker, stand-ins for its identity providers, and an Amazon Cognito emulator, at <code>{{.PublicURL}}</code>.</p>
+<p class="meta">The broker, stand-ins for its identity providers, and an Amazon Cognito emulator, at <code>{{.PublicURL}}</code>.</p>
 
 <h2>Try it</h2>
-<a class="choice" href="/debug/login">Broker debug page<small>Sign in through each broker provider, or through Cognito</small></a>
-{{range .Pools}}{{range .Clients}}<a class="choice" href="{{.SignIn}}">Cognito sign-in page for {{.ID}}<small>Redirects to {{.RedirectURI}}, which nothing may be serving</small></a>{{end}}{{end}}
+<div class="stack">
+<a class="choice" href="/debug/login"><span>Broker debug page<small>Sign in through each broker provider, or through Cognito</small></span></a>
+{{range .Pools}}{{range .Clients}}<a class="choice" href="{{.SignIn}}"><span>Cognito sign-in page for {{.ID}}<small>Redirects to {{.RedirectURI}}, which nothing may be serving</small></span></a>{{end}}{{end}}
+</div>
 
 <h2>Cognito user pools</h2>
 {{range .Pools}}
@@ -87,7 +89,7 @@ func (l *Local) index(w http.ResponseWriter, _ *http.Request) {
 			data.Apps = append(data.Apps, indexApps{provider, slices.Clone(apps)})
 		}
 	}
-	page.Render(w, http.StatusOK, "Amazon Cognito or any identity provider", "Local mode", indexBody, data)
+	page.RenderWide(w, http.StatusOK, "Amazon Cognito and the identity providers", "Local mode", indexBody, data)
 }
 
 func cognitoIssuer(poolID string) string {
