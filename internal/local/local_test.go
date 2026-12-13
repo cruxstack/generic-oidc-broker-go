@@ -61,6 +61,13 @@ func TestLoadConfig(t *testing.T) {
 	assert.Len(t, cfg.People, 1)
 	assert.Equal(t, def.Cognito, cfg.Cognito, "sections not given keep their defaults")
 
+	require.NoError(t, os.WriteFile(path, []byte(`{"broker": {"providers": [{"name": "twitter", "prefix_subject": false}, {"name": "github"}]}}`), 0o600))
+	cfg, err = LoadConfig(path)
+	require.NoError(t, err)
+	require.NotNil(t, cfg.Broker.Providers[0].PrefixSubject)
+	assert.False(t, *cfg.Broker.Providers[0].PrefixSubject)
+	assert.Nil(t, cfg.Broker.Providers[1].PrefixSubject, "left out, the broker's default applies")
+
 	for body, want := range map[string]string{
 		`{"pools": []}`: `unknown section "pools"`,
 		`{"people": [{"key": "a", "nickname": "b"}]}`:   `unknown field "nickname"`,

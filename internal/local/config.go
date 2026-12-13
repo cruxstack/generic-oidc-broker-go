@@ -41,6 +41,9 @@ type BrokerProvider struct {
 	// Apps names the stand-in apps to sign in with; the first is the
 	// default. It defaults to every app of the type.
 	Apps []string `json:"apps,omitempty"`
+	// PrefixSubject is the broker's prefix_subject: false makes the sub
+	// claim the provider's own user ID instead of "name:id".
+	PrefixSubject *bool `json:"prefix_subject,omitempty"`
 }
 
 // Cognito configures the Amazon Cognito emulator.

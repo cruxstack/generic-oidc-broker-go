@@ -355,12 +355,13 @@ func (l *Local) buildBroker(ctx context.Context) (*app.App, error) {
 		kind := p.kind()
 		e := mockprovider.Endpoints[kind]
 		provider := config.Provider{
-			Name:        p.Name,
-			Type:        kind,
-			CallbackURL: base + "/auth/" + p.Name + "/callback",
-			AuthURL:     l.standinsURL() + e.Authorize,
-			TokenURL:    l.standinsURL() + e.Token,
-			UserURL:     l.standinsURL() + e.User,
+			Name:          p.Name,
+			Type:          kind,
+			CallbackURL:   base + "/auth/" + p.Name + "/callback",
+			AuthURL:       l.standinsURL() + e.Authorize,
+			TokenURL:      l.standinsURL() + e.Token,
+			UserURL:       l.standinsURL() + e.User,
+			PrefixSubject: p.PrefixSubject,
 		}
 		names := p.Apps
 		if len(names) == 0 {

@@ -14,6 +14,7 @@ import (
 	"github.com/cruxstack/generic-oidc-broker/e2e/testutil"
 	"github.com/cruxstack/generic-oidc-broker/internal/config"
 	"github.com/cruxstack/generic-oidc-broker/internal/local"
+	"github.com/cruxstack/generic-oidc-broker/internal/mockprovider"
 )
 
 func jwksKids(t *testing.T, l *testutil.Local) []string {
@@ -174,6 +175,27 @@ func TestLocal_FacebookAppsThroughTheBroker(t *testing.T) {
 	}.Encode())
 	require.Equal(t, http.StatusOK, lookup.StatusCode, lookup.Text)
 	assert.Contains(t, lookup.Text, alice["web"].TokenForBusiness)
+}
+
+// With prefix_subject off, a broker provider passes on the provider's own
+// user ID, and Cognito's username for it carries no "name:" prefix.
+func TestLocal_BrokerSubjectWithoutPrefix(t *testing.T) {
+	l := testutil.NewLocal(t, func(_ *local.Settings, cfg *local.Config) {
+		off := false
+		for i, p := range cfg.Broker.Providers {
+			if p.Name == "twitter" {
+				cfg.Broker.Providers[i].PrefixSubject = &off
+			}
+		}
+	})
+	id := mockprovider.TwitterID(mockprovider.Person{Key: "alice"})
+
+	_, claims := l.Verify(l.SignInTokens("Twitter", "alice").IDToken)
+	assert.Equal(t, "twitter_"+id, claims["cognito:username"])
+	identities, ok := claims["identities"].([]any)
+	require.True(t, ok, "identities: %v", claims["identities"])
+	require.Len(t, identities, 1)
+	assert.Equal(t, id, identities[0].(map[string]any)["userId"])
 }
 
 // The broker's debug page signs in through Cognito, which signs in through

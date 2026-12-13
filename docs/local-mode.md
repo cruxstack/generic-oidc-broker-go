@@ -117,6 +117,7 @@ default section; the others keep their defaults. Unknown fields are errors.
 | `apps.{provider}[]`                   | `google`, `facebook`, `apple`, `twitter`, `github`; first app is the default |
 | `broker.providers[].type`             | `twitter`, `github`, `google` or `facebook`; defaults to `name`      |
 | `broker.providers[].apps`             | Stand-in apps to use; defaults to all of the type                    |
+| `broker.providers[].prefix_subject`   | `false` makes `sub` the provider's own user ID instead of `name:id`  |
 | `cognito.pools[].username_attributes` | `["email"]` (default) or `[]` for plain usernames                    |
 | `cognito.pools[].case_sensitive`      | Default `false`                                                      |
 | `cognito.pools[].keep_original_until_verified` | Keep the old email until a new one is verified             |
