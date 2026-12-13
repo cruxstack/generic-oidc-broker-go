@@ -247,6 +247,7 @@ func TestLocal_ChooserListsProviders(t *testing.T) {
 	for _, idp := range []string{"Google", "Facebook", "SignInWithApple", "Twitter"} {
 		assert.Contains(t, page.Text, `data-testid="idp-`+idp+`"`)
 	}
+	assert.Equal(t, 1, strings.Count(page.Text, `<span class="pill">via broker</span>`), "only Twitter goes through the broker")
 }
 
 func TestLocal_Logout(t *testing.T) {

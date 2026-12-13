@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/cruxstack/generic-oidc-broker/internal/local/page"
 )
@@ -185,10 +187,12 @@ func (e *Emulator) authorize(w http.ResponseWriter, r *http.Request) {
 
 var chooserBody = template.Must(template.New("chooser").Parse(`
 <h1>Sign in</h1>
-<p class="muted">User pool <code>{{.Pool}}</code>, app client <code>{{.Client}}</code></p>
-{{range .Providers}}<a class="choice" data-testid="idp-{{.Name}}" href="{{.URL}}">Continue with {{.Name}}<small>{{.Type}}</small></a>
+<p class="meta">Pool <code>{{.Pool}}</code> · client <code>{{.Client}}</code></p>
+<div class="stack">
+{{range .Providers}}<a class="choice" data-testid="idp-{{.Name}}" href="{{.URL}}"><span class="tile" aria-hidden="true">{{.Initial}}</span><span>Continue with {{.Name}}</span>{{with .Tag}}<span class="pill">{{.}}</span>{{end}}</a>
 {{else}}<p>No identity provider is enabled for this app client.</p>{{end}}
-{{if .Native}}<p class="muted">Email and password sign-in is not on this page. Sign native users in with an emailed code through the API: <code>InitiateAuth</code> with <code>USER_AUTH</code>.</p>{{end}}
+</div>
+{{if .Native}}<p class="foot">Native users sign in through the API with an emailed code: <code>InitiateAuth</code> with <code>USER_AUTH</code>.</p>{{end}}
 `))
 
 // chooser handles GET /login, the page that lists the client's identity
@@ -202,7 +206,7 @@ func (e *Emulator) chooser(w http.ResponseWriter, r *http.Request) {
 		req.fail(w, r, failure)
 		return
 	}
-	type choice struct{ Name, Type, URL string }
+	type choice struct{ Name, Initial, Tag, URL string }
 	var choices []choice
 	for _, name := range req.client.IdentityProviders {
 		idp, ok := req.client.pool.identityProvider(name)
@@ -211,7 +215,15 @@ func (e *Emulator) chooser(w http.ResponseWriter, r *http.Request) {
 		}
 		query := r.URL.Query()
 		query.Set("identity_provider", name)
-		choices = append(choices, choice{name, idp.Type, "/oauth2/authorize?" + query.Encode()})
+		tag := ""
+		switch {
+		case idp.BrokerProvider != "":
+			tag = "via broker"
+		case idp.Type != name:
+			tag = idp.Type
+		}
+		initial, _ := utf8.DecodeRuneInString(name)
+		choices = append(choices, choice{name, string(unicode.ToUpper(initial)), tag, "/oauth2/authorize?" + query.Encode()})
 	}
 	page.Render(w, http.StatusOK, service, "Sign in", chooserBody, struct {
 		Pool, Client string
