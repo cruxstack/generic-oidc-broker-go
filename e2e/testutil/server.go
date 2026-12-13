@@ -52,7 +52,13 @@ func NewServer(t testing.TB, opts ...Option) *Server {
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
 
-	mock := httptest.NewServer(mockprovider.New(logger, mockprovider.DefaultUsers).Handler())
+	mock := httptest.NewUnstartedServer(nil)
+	mock.Config.Handler = mockprovider.New(mockprovider.Options{
+		BaseURL: "http://" + mock.Listener.Addr().String(),
+		People:  People,
+		Logger:  logger,
+	}).Handler()
+	mock.Start()
 	t.Cleanup(mock.Close)
 
 	broker := httptest.NewUnstartedServer(nil)
@@ -101,23 +107,37 @@ func NewServer(t testing.TB, opts ...Option) *Server {
 	return &Server{URL: base, Config: cfg}
 }
 
+// People are the accounts on the mock provider's sign-in page. Their IDs
+// are fixed so that subjects are easy to read.
+var People = []mockprovider.Person{
+	{Key: "alice", ID: "1001", Name: "Alice Demo", Username: "alice_demo", Email: "alice@example.com", Picture: "https://example.com/avatars/alice.png"},
+	{Key: "bob", ID: "1002", Name: "Bob Tester", Username: "bob_test", Email: "bob@example.com", Picture: "https://example.com/avatars/bob.png"},
+	{Key: "charlie", ID: "1003", Name: "Charlie Dev", Username: "charlie_dev", Email: "charlie@example.com", EmailVerified: new(false), Picture: "https://example.com/avatars/charlie.png"},
+}
+
+// FacebookBusinessToken returns the token_for_business of the person with
+// key, which the mock gives every app.
+func FacebookBusinessToken(key string) string {
+	for _, p := range People {
+		if p.Key == key {
+			return mockprovider.FacebookBusinessToken(p, "")
+		}
+	}
+	panic("no test person " + key)
+}
+
 // mockProviderConfig configures provider name of type kind to use the mock.
 func mockProviderConfig(name, kind, base, mockURL string) config.Provider {
-	userPath := map[string]string{
-		"twitter":  "/twitter/user",
-		"github":   "/github/user",
-		"google":   "/google/userinfo",
-		"facebook": "/facebook/me",
-	}[kind]
+	endpoints := mockprovider.Endpoints[kind]
 	return config.Provider{
 		Name:         name,
 		Type:         kind,
 		ClientID:     name + "-client",
 		ClientSecret: name + "-secret",
 		CallbackURL:  base + "/auth/" + name + "/callback",
-		AuthURL:      mockURL + "/" + kind + "/authorize",
-		TokenURL:     mockURL + "/" + kind + "/token",
-		UserURL:      mockURL + userPath,
+		AuthURL:      mockURL + endpoints.Authorize,
+		TokenURL:     mockURL + endpoints.Token,
+		UserURL:      mockURL + endpoints.User,
 	}
 }
 

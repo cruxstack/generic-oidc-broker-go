@@ -16,7 +16,7 @@ import (
 // newCode signs in at provider and returns a fresh authorization code.
 func newCode(t *testing.T, s *testutil.Server, provider string, params url.Values) string {
 	t.Helper()
-	code := testutil.NewBrowser(t).Login(s, provider, params, "1001").Query().Get("code")
+	code := testutil.NewBrowser(t).Login(s, provider, params, "alice").Query().Get("code")
 	require.NotEmpty(t, code)
 	return code
 }

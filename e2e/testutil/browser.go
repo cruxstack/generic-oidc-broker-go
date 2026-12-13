@@ -1,10 +1,13 @@
 package testutil
 
 import (
+	"html"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -81,29 +84,69 @@ func (b *Browser) Authorize(s *Server, provider string, params url.Values) *Resp
 }
 
 // SignIn continues from a successful authorization response: it signs in at
-// the mock provider as userID and returns the broker's callback response,
-// which normally redirects to the client.
-func (b *Browser) SignIn(authorize *Response, userID string) *Response {
+// the mock provider as the person with key and returns the response that
+// follows, normally the broker's callback redirecting to the client.
+func (b *Browser) SignIn(authorize *Response, person string) *Response {
+	b.t.Helper()
+	return b.Follow(b.Choose(authorize, url.Values{"person": {person}}))
+}
+
+// Choose continues from a redirect to a stand-in provider: it opens the
+// stand-in's sign-in page and submits form there, with the sign-in's flow
+// ID added. form holds "person", or "action": "cancel", and optionally
+// "hide_email", "new_name" and "new_email". It returns the stand-in's
+// response, a redirect or a page that posts a form.
+func (b *Browser) Choose(authorize *Response, form url.Values) *Response {
 	b.t.Helper()
 	require.Equal(b.t, http.StatusFound, authorize.StatusCode, "authorize response: %s", authorize.Text)
 
-	loginPage := b.Get(authorize.Location().String())
-	require.Equal(b.t, http.StatusFound, loginPage.StatusCode, "mock provider: %s", loginPage.Text)
-	loginURL := loginPage.Location()
+	started := b.Get(authorize.Location().String())
+	require.Equal(b.t, http.StatusFound, started.StatusCode, "stand-in: %s", started.Text)
+	pageURL := started.Location()
+	signInPage := b.Get(pageURL.String())
+	require.Equal(b.t, http.StatusOK, signInPage.StatusCode, "sign-in page: %s", signInPage.Text)
 
-	form := url.Values{"login": {loginURL.Query().Get("login")}, "user_id": {userID}}
-	loginURL.RawQuery = ""
-	signedIn := b.PostForm(loginURL.String(), form)
-	require.Equal(b.t, http.StatusFound, signedIn.StatusCode, "mock provider: %s", signedIn.Text)
-
-	return b.Get(signedIn.Location().String())
+	form = maps.Clone(form)
+	form.Set("flow", pageURL.Query().Get("flow"))
+	pageURL.RawQuery = ""
+	chosen := b.PostForm(pageURL.String(), form)
+	require.Contains(b.t, []int{http.StatusFound, http.StatusOK}, chosen.StatusCode, "stand-in: %s", chosen.Text)
+	return chosen
 }
 
-// Login runs a complete sign-in at a provider of s as userID and returns the
-// broker's redirect to the client.
-func (b *Browser) Login(s *Server, provider string, params url.Values, userID string) *url.URL {
+// Follow returns the response that a stand-in's answer leads to: it
+// follows a redirect, or submits a page's auto-submitting form.
+func (b *Browser) Follow(resp *Response) *Response {
 	b.t.Helper()
-	callback := b.SignIn(b.Authorize(s, provider, params), userID)
+	if resp.StatusCode == http.StatusFound {
+		return b.Get(resp.Location().String())
+	}
+	action, fields := FormPost(b.t, resp)
+	return b.PostForm(action, fields)
+}
+
+var (
+	formActionPattern = regexp.MustCompile(`<form method="post" action="([^"]*)">`)
+	hiddenPattern     = regexp.MustCompile(`<input type="hidden" name="([^"]*)" value="([^"]*)">`)
+)
+
+// FormPost returns the target and fields of a page's form_post form.
+func FormPost(t testing.TB, resp *Response) (string, url.Values) {
+	t.Helper()
+	action := formActionPattern.FindStringSubmatch(resp.Text)
+	require.NotNil(t, action, "no form in: %s", resp.Text)
+	fields := url.Values{}
+	for _, m := range hiddenPattern.FindAllStringSubmatch(resp.Text, -1) {
+		fields.Add(html.UnescapeString(m[1]), html.UnescapeString(m[2]))
+	}
+	return html.UnescapeString(action[1]), fields
+}
+
+// Login runs a complete sign-in at a provider of s as person and returns the
+// broker's redirect to the client.
+func (b *Browser) Login(s *Server, provider string, params url.Values, person string) *url.URL {
+	b.t.Helper()
+	callback := b.SignIn(b.Authorize(s, provider, params), person)
 	require.Equal(b.t, http.StatusFound, callback.StatusCode, "callback response: %s", callback.Text)
 	return callback.Location()
 }
