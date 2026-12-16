@@ -104,10 +104,23 @@ func LoadConfig(path string) (Config, error) {
 	if err := json.Unmarshal(data, &sections); err != nil {
 		return Config{}, fmt.Errorf("%s: %w", path, err)
 	}
-	targets := map[string]any{"people": &cfg.People, "apps": &cfg.Apps, "broker": &cfg.Broker, "cognito": &cfg.Cognito}
 	for name, raw := range sections {
-		target, ok := targets[name]
-		if !ok {
+		// Decoding into populated maps or slices can retain default entries.
+		var target any
+		switch name {
+		case "people":
+			cfg.People = nil
+			target = &cfg.People
+		case "apps":
+			cfg.Apps = nil
+			target = &cfg.Apps
+		case "broker":
+			cfg.Broker = Broker{}
+			target = &cfg.Broker
+		case "cognito":
+			cfg.Cognito = Cognito{}
+			target = &cfg.Cognito
+		default:
 			return Config{}, fmt.Errorf("%s: unknown section %q; sections are people, apps, broker and cognito", path, name)
 		}
 		dec := json.NewDecoder(bytes.NewReader(raw))

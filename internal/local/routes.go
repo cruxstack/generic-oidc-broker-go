@@ -39,14 +39,13 @@ func (l *Local) routes(s *stack) http.Handler {
 		mux.Handle("GET /"+id+"/.well-known/", withCORS(hostedUI))
 	}
 	mux.Handle("/idp/", http.StripPrefix("/idp", s.standins.Handler()))
-	mux.Handle("/admin/", l.admin(s))
+	mux.Handle("/admin/", http.NewCrossOriginProtection().Handler(l.admin(s)))
 	mux.Handle("/", withNotice(s.broker.Handler))
 	return mux
 }
 
 // withCORS lets a page on any origin call Cognito's endpoints, as a browser
-// app does when it redeems a code or calls the API. The admin routes are
-// left out, so that no page can read or change local mode's state.
+// app does when it redeems a code or calls the API.
 func withCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Origin") == "" {

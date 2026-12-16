@@ -162,6 +162,43 @@ func TestHybridFlow(t *testing.T) {
 	assert.Equal(t, "github:1001", s.VerifyIDToken(t, "github", idToken)["sub"])
 }
 
+func TestClaimsFollowGrantedScopes(t *testing.T) {
+	s := testutil.NewServer(t)
+	for _, tc := range []struct {
+		scope          string
+		profile, email bool
+	}{
+		{"openid", false, false},
+		{"openid profile", true, false},
+		{"email openid", false, true},
+	} {
+		t.Run(tc.scope, func(t *testing.T) {
+			params := s.AuthParams()
+			params.Set("scope", tc.scope)
+			params.Set("response_type", "code id_token")
+			redirect := testutil.NewBrowser(t).Login(s, "github", params, "alice")
+			got := testutil.ResponseParams(t, redirect)
+			id, access := s.RedeemCode(t, "github", got.Get("code"))
+			for source, claims := range map[string]map[string]any{
+				"authorize":    s.VerifyIDToken(t, "github", got.Get("id_token")),
+				"id_token":     s.VerifyIDToken(t, "github", id),
+				"access_token": testutil.Claims(t, access),
+				"userinfo":     userinfo(t, s, "github", access).claims,
+			} {
+				assert.Equal(t, "github:1001", claims["sub"], source)
+				for _, name := range []string{"name", "picture", "preferred_username"} {
+					_, present := claims[name]
+					assert.Equal(t, tc.profile, present, "%s: %s", source, name)
+				}
+				for _, name := range []string{"email", "email_verified"} {
+					_, present := claims[name]
+					assert.Equal(t, tc.email, present, "%s: %s", source, name)
+				}
+			}
+		})
+	}
+}
+
 func TestStateWithSpecialCharactersRoundTrips(t *testing.T) {
 	s := testutil.NewServer(t)
 	const state = "a b&c=d/e?f#g%h+i"

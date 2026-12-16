@@ -25,8 +25,9 @@ import (
 type Dir struct {
 	path string
 
-	mu   sync.Mutex
-	keys map[string]crypto.Signer // keys made in memory, by name
+	mu         sync.Mutex
+	generation uint64
+	keys       map[string]crypto.Signer // keys made in memory, by name
 }
 
 // Open returns the state directory at path, creating it if needed. An empty
@@ -76,15 +77,20 @@ func (d *Dir) Save(name string, v any) error {
 	return d.write(name, data)
 }
 
-// Remove deletes the JSON document name, if there is one.
-func (d *Dir) Remove(name string) error {
-	if d.path == "" {
-		return nil
+// Writer saves a document until the next reset. Requests still running on
+// the old stack must not restore its state.
+func (d *Dir) Writer(name string) func(any) error {
+	d.mu.Lock()
+	generation := d.generation
+	d.mu.Unlock()
+	return func(v any) error {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if generation != d.generation {
+			return nil
+		}
+		return d.Save(name, v)
 	}
-	if err := os.Remove(filepath.Join(d.path, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	return nil
 }
 
 // write replaces the file name atomically.
@@ -156,15 +162,24 @@ func (d *Dir) Key(name string, kind KeyType) (crypto.Signer, error) {
 	return key, nil
 }
 
-// DeleteKeys forgets every key, so that each is made anew on next use.
-func (d *Dir) DeleteKeys() error {
+// Reset retires existing writers, removes the named documents and drops
+// all signing keys.
+func (d *Dir) Reset(names ...string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.keys = nil
-	if d.path == "" {
-		return nil
+	if d.path != "" {
+		for _, name := range names {
+			if err := os.Remove(filepath.Join(d.path, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+		if err := os.RemoveAll(filepath.Join(d.path, "keys")); err != nil {
+			return err
+		}
 	}
-	return os.RemoveAll(filepath.Join(d.path, "keys"))
+	d.generation++
+	d.keys = nil
+	return nil
 }
 
 func (d *Dir) remember(name string, key crypto.Signer) {

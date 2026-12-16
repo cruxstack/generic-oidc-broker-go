@@ -14,6 +14,7 @@ import (
 	"github.com/cruxstack/generic-oidc-broker/e2e/testutil"
 	"github.com/cruxstack/generic-oidc-broker/internal/config"
 	"github.com/cruxstack/generic-oidc-broker/internal/local"
+	"github.com/cruxstack/generic-oidc-broker/internal/local/cognito"
 	"github.com/cruxstack/generic-oidc-broker/internal/mockprovider"
 )
 
@@ -122,6 +123,19 @@ func TestLocal_ProviderFault(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, l.Admin(http.MethodPut, "/admin/faults", map[string]any{"providers": map[string][]string{"google": {"melt"}}}, nil))
 }
 
+func TestLocal_OIDCPostUserinfo(t *testing.T) {
+	l := testutil.NewLocal(t, func(_ *local.Settings, cfg *local.Config) {
+		providers := cfg.Cognito.Pools[0].IdentityProviders
+		for i := range providers {
+			if providers[i].Name == "Twitter" {
+				providers[i].AttributesRequestMethod = http.MethodPost
+			}
+		}
+	})
+	_, id := l.Verify(l.SignInTokens("Twitter", "alice").IDToken)
+	assert.Equal(t, "alice", id["preferred_username"])
+}
+
 // Each Facebook app gives a person its own app-scoped ID, while apps of
 // one business share the token_for_business, which the broker uses as the
 // subject. A Graph lookup by app-scoped ID returns it.
@@ -202,8 +216,8 @@ func TestLocal_BrokerSubjectWithoutPrefix(t *testing.T) {
 // pool's keys, as a browser app does. The admin routes allow no origin.
 func TestLocal_CrossOriginRequests(t *testing.T) {
 	l := testutil.NewLocal(t)
-	do := func(method, path string, header http.Header) *http.Response {
-		req, err := http.NewRequest(method, l.PlainURL+path, nil)
+	do := func(method, path string, header http.Header, body string) *http.Response {
+		req, err := http.NewRequest(method, l.PlainURL+path, strings.NewReader(body))
 		require.NoError(t, err)
 		req.Header = header
 		req.Header.Set("Origin", "http://localhost:5173")
@@ -218,24 +232,43 @@ func TestLocal_CrossOriginRequests(t *testing.T) {
 		preflight := do(http.MethodOptions, path, http.Header{
 			"Access-Control-Request-Method":  {http.MethodPost},
 			"Access-Control-Request-Headers": {requested},
-		})
+		}, "")
 		assert.Equal(t, http.StatusNoContent, preflight.StatusCode, path)
 		assert.Equal(t, "*", preflight.Header.Get("Access-Control-Allow-Origin"), path)
 		assert.Equal(t, requested, preflight.Header.Get("Access-Control-Allow-Headers"), path)
 	}
 
 	for path, method := range map[string]string{
-		"/":             http.MethodPost,
 		"/oauth2/token": http.MethodPost,
 		"/" + testutil.LocalPool + "/.well-known/jwks.json": http.MethodGet,
 	} {
-		resp := do(method, path, http.Header{})
+		resp := do(method, path, http.Header{}, "")
 		assert.Equal(t, "*", resp.Header.Get("Access-Control-Allow-Origin"), path)
 	}
 
-	admin := do(http.MethodGet, "/admin/people", http.Header{})
+	api := func(action, body string) *http.Response {
+		return do(http.MethodPost, "/", http.Header{
+			"X-Amz-Target": {cognito.APITarget + "." + action},
+			"Content-Type": {"application/x-amz-json-1.1"},
+		}, body)
+	}
+	sessions := "/admin/cognito/pools/" + testutil.LocalPool + "/sessions"
+	require.Equal(t, http.StatusOK, l.Admin(http.MethodPost, sessions, map[string]string{"email": "dana@example.com"}, nil))
+	for _, action := range []string{"AdminDisableUser", "AdminGetUser", "ListUsers"} {
+		resp := api(action, `{"UserPoolId":"`+testutil.LocalPool+`","Username":"dana@example.com"}`)
+		assert.Equal(t, http.StatusForbidden, resp.StatusCode, action)
+	}
+	signIn := api("InitiateAuth", `{"ClientId":"`+testutil.LocalClient+`","AuthFlow":"USER_AUTH","AuthParameters":{"USERNAME":"dana@example.com"}}`)
+	assert.Equal(t, http.StatusOK, signIn.StatusCode)
+	assert.Equal(t, "*", signIn.Header.Get("Access-Control-Allow-Origin"))
+
+	admin := do(http.MethodGet, "/admin/people", http.Header{}, "")
 	assert.Equal(t, http.StatusOK, admin.StatusCode)
 	assert.Empty(t, admin.Header.Get("Access-Control-Allow-Origin"))
+	for _, path := range []string{"/admin/reset", "/admin/people", sessions} {
+		resp := do(http.MethodPost, path, http.Header{}, "")
+		assert.Equal(t, http.StatusForbidden, resp.StatusCode, path)
+	}
 }
 
 // The broker's debug page signs in through Cognito, which signs in through

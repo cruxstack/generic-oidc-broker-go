@@ -152,6 +152,7 @@ func (h *Handler) issueTokens(code store.AuthCode) (tokenResponse, error) {
 	idToken, err := h.tokens.SignIDToken(token.IDToken{
 		Issuer:   code.Issuer,
 		ClientID: code.ClientID,
+		Scope:    code.Scope,
 		Identity: code.Identity,
 		Nonce:    code.Nonce,
 	})

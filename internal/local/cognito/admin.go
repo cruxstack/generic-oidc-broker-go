@@ -3,6 +3,7 @@ package cognito
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -18,7 +19,10 @@ func (e *Emulator) Users(poolID string) ([]User, error) {
 	}
 	users := make([]User, 0, len(p.data.Users))
 	for _, u := range p.data.Users {
-		users = append(users, *u)
+		user := *u
+		user.Attributes = maps.Clone(u.Attributes)
+		user.Pending = maps.Clone(u.Pending)
+		users = append(users, user)
 	}
 	return users, nil
 }

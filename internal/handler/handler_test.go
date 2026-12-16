@@ -19,6 +19,7 @@ import (
 	"github.com/cruxstack/generic-oidc-broker/internal/config"
 	"github.com/cruxstack/generic-oidc-broker/internal/provider"
 	"github.com/cruxstack/generic-oidc-broker/internal/store"
+	"github.com/cruxstack/generic-oidc-broker/internal/token"
 )
 
 func TestParseResponseType(t *testing.T) {
@@ -58,6 +59,19 @@ func TestNormalizeScope(t *testing.T) {
 		assert.Equal(t, tt.want, got, raw)
 		assert.Equal(t, tt.openid, openid, raw)
 	}
+}
+
+func TestAuthorizationCodeStoresOnlyGrantedClaims(t *testing.T) {
+	h := Handler{cfg: &config.Config{}, codes: store.NewMemory()}
+	defer h.codes.Close()
+	req := authorizationRequest{Provider: "google", ResponseType: responseType{Code: true}, Scope: "openid"}
+	params, err := h.authorizationResponse(t.Context(), req, token.Identity{
+		Subject: "google:123", Name: "Dana", Email: "dana@example.com", EmailVerified: true,
+	})
+	require.NoError(t, err)
+	code, err := h.codes.Consume(t.Context(), params.Get("code"))
+	require.NoError(t, err)
+	assert.Equal(t, token.Identity{Subject: "google:123"}, code.Identity)
 }
 
 func TestVerifyPKCE(t *testing.T) {

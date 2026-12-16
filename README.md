@@ -295,10 +295,11 @@ Each provider is a separate issuer at `{APP_OIDC_ISSUER}/providers/{name}`:
 ### Tokens
 
 Tokens are signed with RS256 and last one hour; authorization codes last ten
-minutes and can be used once. ID tokens carry `sub`, `name`,
-`preferred_username`, `picture`, `email` and `email_verified` when the provider
-supplies them. Access tokens are JWTs with type `at+jwt` (RFC 9068) and can only
-be used at the issuing provider's userinfo endpoint.
+minutes and can be used once. Tokens and userinfo always include `sub`. Request
+`profile` for `name`, `preferred_username` and `picture`, and `email` for
+`email` and `email_verified` when the provider supplies them. Access tokens are
+JWTs with type `at+jwt` (RFC 9068) and can only be used at the issuing
+provider's userinfo endpoint.
 
 ### Rotating the signing key
 
