@@ -29,11 +29,12 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/lestrrat-go/jwx/v4/jwk"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/cruxstack/generic-oidc-broker/internal/local/jose"
 	"github.com/cruxstack/generic-oidc-broker/internal/local/page"
+	"github.com/lestrrat-go/jwx/v4/jwk"
 )
 
 // Provider names, which are also their path prefixes.
@@ -447,7 +448,24 @@ var loginHTML string
 var loginTemplate = template.Must(template.New("login").Parse(loginHTML))
 
 type loginChoice struct {
-	Key, Name, Detail string
+	Key, Name, Detail, Initials string
+	Color                       int
+}
+
+// avatarColors is how many avatar colors the sign-in page's stylesheet has.
+const avatarColors = 5
+
+// initials returns the first letters of a name's first two words.
+func initials(name string) string {
+	var out []rune
+	for word := range strings.FieldsSeq(name) {
+		r, _ := utf8.DecodeRuneInString(word)
+		out = append(out, unicode.ToUpper(r))
+		if len(out) == 2 {
+			break
+		}
+	}
+	return string(out)
 }
 
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
@@ -461,7 +479,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var people []loginChoice
-	for _, p := range s.People() {
+	for i, p := range s.People() {
 		detail := p.EmailAt(f.provider)
 		switch {
 		case f.provider == Twitter:
@@ -469,11 +487,15 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		case detail == "":
 			detail = "no email address on this account"
 		}
-		people = append(people, loginChoice{Key: p.Key, Name: p.Name, Detail: detail})
+		people = append(people, loginChoice{Key: p.Key, Name: p.Name, Detail: detail, Initials: initials(p.Name), Color: i % avatarColors})
 	}
 	label := labels[f.provider]
+	heading := label
+	if !strings.HasPrefix(label, "Sign in with") {
+		heading = "Sign in with " + label
+	}
 	page.Render(w, http.StatusOK, label, label, loginTemplate, map[string]any{
-		"Provider":     label,
+		"Heading":      heading,
 		"App":          f.app.Name,
 		"ClientID":     f.app.ClientID,
 		"Action":       s.baseURL + "/login",
@@ -566,7 +588,7 @@ func cancelled(f *flow) url.Values {
 
 var formPostTemplate = template.Must(template.New("form_post").Parse(`<form method="post" action="{{.Action}}">
 {{range $name, $values := .Params}}{{range $values}}<input type="hidden" name="{{$name}}" value="{{.}}">
-{{end}}{{end}}<noscript><button type="submit">Continue</button></noscript>
+{{end}}{{end}}<noscript><button class="button" type="submit">Continue</button></noscript>
 </form>
 <script>document.forms[0].submit()</script>`))
 

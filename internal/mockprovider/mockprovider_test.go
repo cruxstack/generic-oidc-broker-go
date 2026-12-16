@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -89,4 +90,32 @@ func TestAppleClientSecret(t *testing.T) {
 	unsigned, err := AppleClientSecret(app, jose.Key{ID: "KEY1", Signer: stranger}, time.Now())
 	require.NoError(t, err)
 	assert.False(t, s.appleClientSecretValid(app, unsigned), "signed with another key")
+}
+
+// The sign-in page names the provider once, and Enter in the someone-new
+// fields submits someone new, not the first person listed.
+func TestLoginPage(t *testing.T) {
+	s := New(Options{BaseURL: "https://local/idp", People: []Person{{Key: "alice", Name: "Alice Example", Email: "alice@example.com"}}})
+	h := s.Handler()
+	for provider, heading := range map[string]string{Google: "<h1>Sign in with Google</h1>", Apple: "<h1>Sign in with Apple</h1>"} {
+		params := url.Values{"client_id": {"c"}, "redirect_uri": {"https://local/cb"}, "response_type": {"code"}, "scope": {"openid"}, "response_mode": {"form_post"}}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Endpoints[provider].Authorize+"?"+params.Encode(), nil))
+		require.Equal(t, http.StatusFound, rec.Code, provider)
+		loginPath := strings.TrimPrefix(rec.Header().Get("Location"), "https://local/idp")
+
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, loginPath, nil))
+		body := rec.Body.String()
+		assert.Contains(t, body, heading)
+		assert.Contains(t, body, `class="avatar av0" aria-hidden="true">AE</span>`)
+		assert.Less(t, strings.Index(body, `value="new"`), strings.Index(body, `data-testid="person-alice"`), provider)
+	}
+}
+
+func TestInitials(t *testing.T) {
+	assert.Equal(t, "AE", initials("Alice Example"))
+	assert.Equal(t, "ÉV", initials("élodie van Dijk"))
+	assert.Equal(t, "N", initials("New"))
+	assert.Empty(t, initials(""))
 }

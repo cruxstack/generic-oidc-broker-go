@@ -1,16 +1,23 @@
-<h1>Sign in with {{.Provider}}</h1>
-<p class="muted" data-testid="asking-app">Asked for by the app <strong>{{.App}}</strong> (client ID <code>{{.ClientID}}</code>).</p>
+<h1>{{.Heading}}</h1>
+<p class="meta" data-testid="asking-app">For the app <strong>{{.App}}</strong> · client <code>{{.ClientID}}</code></p>
 <form method="post" action="{{.Action}}">
+<div class="stack">
   <input type="hidden" name="flow" value="{{.Flow}}">
-  {{if .CanHideEmail}}<label><input type="checkbox" name="hide_email" value="on" data-testid="hide-email"> {{.HideMeans}}</label>{{end}}
+  <button class="default" type="submit" name="person" value="new" tabindex="-1" aria-hidden="true"></button>
+  {{if .CanHideEmail}}<label class="check"><input type="checkbox" name="hide_email" value="on" data-testid="hide-email"> {{.HideMeans}}</label>{{end}}
   {{range .People}}
-  <button class="choice" type="submit" name="person" value="{{.Key}}" data-testid="person-{{.Key}}">{{.Name}}<small>{{.Detail}}</small></button>
+  <button class="choice" type="submit" name="person" value="{{.Key}}" data-testid="person-{{.Key}}"><span class="avatar av{{.Color}}" aria-hidden="true">{{.Initials}}</span><span>{{.Name}}<small>{{.Detail}}</small></span></button>
   {{end}}
-  <fieldset>
-    <legend>Someone new</legend>
-    <label>Name <input type="text" name="new_name" data-testid="new-name"></label>
-    <label>Email, or empty for an account without one <input type="email" name="new_email" data-testid="new-email"></label>
-    <button type="submit" name="person" value="new" data-testid="person-new">Continue as someone new</button>
-  </fieldset>
-  <button type="submit" name="action" value="cancel" formnovalidate data-testid="cancel">Cancel</button>
+  <details>
+    <summary><span class="plus" aria-hidden="true"></span>Someone new</summary>
+    <div class="fields">
+      <label class="field">Name <input type="text" name="new_name" placeholder="New Person" data-testid="new-name"></label>
+      <label class="field">Email (optional) <input type="email" name="new_email" data-testid="new-email"></label>
+    </div>
+    <p class="note">Leave the email empty for an account without one.</p>
+    <button class="button primary" type="submit" name="person" value="new" data-testid="person-new">Continue as someone new</button>
+  </details>
+  <button class="button full" type="submit" name="action" value="cancel" formnovalidate data-testid="cancel">Cancel sign-in</button>
+  <p class="note">Cancel sends <code>access_denied</code> back to the app.</p>
+</div>
 </form>
