@@ -2,6 +2,7 @@ package token
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/lestrrat-go/jwx/v4/jwt"
 )
@@ -14,6 +15,23 @@ type Identity struct {
 	Email             string `json:"email,omitempty"`
 	EmailVerified     bool   `json:"email_verified,omitempty"`
 	Picture           string `json:"picture,omitempty"`
+}
+
+// ForScope keeps only the identity fields granted to the client.
+func (id Identity) ForScope(scope string) Identity {
+	granted := Identity{Subject: id.Subject}
+	for name := range strings.FieldsSeq(scope) {
+		switch name {
+		case "profile":
+			granted.Name = id.Name
+			granted.PreferredUsername = id.PreferredUsername
+			granted.Picture = id.Picture
+		case "email":
+			granted.Email = id.Email
+			granted.EmailVerified = id.EmailVerified
+		}
+	}
+	return granted
 }
 
 // Claims returns the identity as standard OIDC claims. Empty values are

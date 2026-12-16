@@ -111,7 +111,7 @@ func (h *Handler) authorizationResponse(ctx context.Context, req authorizationRe
 			Scope:         req.Scope,
 			Nonce:         req.Nonce,
 			CodeChallenge: req.CodeChallenge,
-			Identity:      identity,
+			Identity:      identity.ForScope(req.Scope),
 		})
 		if err != nil {
 			return nil, fmt.Errorf("saving authorization code: %w", err)
@@ -123,6 +123,7 @@ func (h *Handler) authorizationResponse(ctx context.Context, req authorizationRe
 		idToken, err := h.tokens.SignIDToken(token.IDToken{
 			Issuer:   issuer,
 			ClientID: req.ClientID,
+			Scope:    req.Scope,
 			Identity: identity,
 			Nonce:    req.Nonce,
 			Code:     code,

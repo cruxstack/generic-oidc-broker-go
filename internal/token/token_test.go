@@ -109,7 +109,7 @@ func TestJWKS_PublishesOnlyThePublicKey(t *testing.T) {
 
 func TestSignIDToken(t *testing.T) {
 	s := newService(t)
-	raw, err := s.SignIDToken(IDToken{Issuer: issuer, ClientID: "app", Identity: identity, Nonce: "n-1", Code: "the-code"})
+	raw, err := s.SignIDToken(IDToken{Issuer: issuer, ClientID: "app", Scope: "openid email", Identity: identity, Nonce: "n-1", Code: "the-code"})
 	require.NoError(t, err)
 
 	header, claims := decode(t, raw)
@@ -127,7 +127,7 @@ func TestSignIDToken(t *testing.T) {
 
 func TestAccessTokenRoundTrip(t *testing.T) {
 	s := newService(t)
-	raw, err := s.SignAccessToken(AccessToken{Issuer: issuer, ClientID: "app", Scope: "openid email", Identity: identity})
+	raw, err := s.SignAccessToken(AccessToken{Issuer: issuer, ClientID: "app", Scope: "openid profile email", Identity: identity})
 	require.NoError(t, err)
 
 	header, _ := decode(t, raw)
@@ -135,7 +135,20 @@ func TestAccessTokenRoundTrip(t *testing.T) {
 
 	got, err := s.VerifyAccessToken(raw, issuer)
 	require.NoError(t, err)
-	assert.Equal(t, &AccessToken{Issuer: issuer, ClientID: "app", Scope: "openid email", Identity: identity}, got)
+	assert.Equal(t, &AccessToken{Issuer: issuer, ClientID: "app", Scope: "openid profile email", Identity: identity}, got)
+}
+
+func TestVerifyAccessToken_FiltersLegacyClaims(t *testing.T) {
+	s := newService(t)
+	claims := identity.Claims()
+	claims["scope"] = "openid"
+	claims["client_id"] = "app"
+	raw, err := s.sign(accessTokenType, issuer, "app", AccessTokenTTL, claims)
+	require.NoError(t, err)
+
+	got, err := s.VerifyAccessToken(raw, issuer)
+	require.NoError(t, err)
+	assert.Equal(t, Identity{Subject: identity.Subject}, got.Identity)
 }
 
 func TestVerifyAccessToken_Rejects(t *testing.T) {

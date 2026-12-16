@@ -182,6 +182,7 @@ func (s *Service) JWKS() jwk.Set {
 type IDToken struct {
 	Issuer   string
 	ClientID string
+	Scope    string
 	Identity Identity
 	Nonce    string
 	// Code, when set, is the authorization code returned alongside the ID
@@ -191,7 +192,7 @@ type IDToken struct {
 
 // SignIDToken returns a signed ID token.
 func (s *Service) SignIDToken(t IDToken) (string, error) {
-	claims := t.Identity.Claims()
+	claims := t.Identity.ForScope(t.Scope).Claims()
 	if t.Nonce != "" {
 		claims["nonce"] = t.Nonce
 	}
@@ -212,7 +213,7 @@ type AccessToken struct {
 // SignAccessToken returns a signed access token. The identity's profile
 // claims are embedded so the userinfo endpoint can serve them statelessly.
 func (s *Service) SignAccessToken(t AccessToken) (string, error) {
-	claims := t.Identity.Claims()
+	claims := t.Identity.ForScope(t.Scope).Claims()
 	claims["client_id"] = t.ClientID
 	claims["scope"] = t.Scope
 	return s.sign(accessTokenType, t.Issuer, t.ClientID, AccessTokenTTL, claims)
@@ -244,7 +245,7 @@ func (s *Service) VerifyAccessToken(raw, issuer string) (*AccessToken, error) {
 	}
 	clientID, _ := jwt.Get[string](tok, "client_id")
 	scope, _ := jwt.Get[string](tok, "scope")
-	return &AccessToken{Issuer: issuer, ClientID: clientID, Scope: scope, Identity: identity}, nil
+	return &AccessToken{Issuer: issuer, ClientID: clientID, Scope: scope, Identity: identity.ForScope(scope)}, nil
 }
 
 func (s *Service) sign(typ, issuer, audience string, ttl time.Duration, claims map[string]any) (string, error) {
