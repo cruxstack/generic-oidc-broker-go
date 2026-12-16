@@ -142,7 +142,7 @@ type Options struct {
 type Emulator struct {
 	publicURL string
 	http      *http.Client
-	state     *state.Dir
+	saveState func(any) error
 	mailer    Mailer
 	logger    *slog.Logger
 	now       func() time.Time
@@ -238,10 +238,13 @@ func New(opts Options) (*Emulator, error) {
 	if err := Validate(opts.Pools); err != nil {
 		return nil, err
 	}
+	if opts.State == nil {
+		opts.State = &state.Dir{}
+	}
 	e := &Emulator{
 		publicURL:   strings.TrimSuffix(opts.PublicURL, "/"),
 		http:        opts.HTTPClient,
-		state:       opts.State,
+		saveState:   opts.State.Writer(stateFile),
 		mailer:      opts.Mailer,
 		logger:      cmp.Or(opts.Logger, slog.New(slog.DiscardHandler)),
 		now:         opts.Now,
@@ -258,12 +261,9 @@ func New(opts Options) (*Emulator, error) {
 	if e.http == nil {
 		e.http = http.DefaultClient
 	}
-	if e.state == nil {
-		e.state, _ = state.Open("")
-	}
 
 	var saved map[string]poolData
-	if _, err := e.state.Load(stateFile, &saved); err != nil {
+	if _, err := opts.State.Load(stateFile, &saved); err != nil {
 		return nil, err
 	}
 	for _, cfg := range opts.Pools {
@@ -280,7 +280,7 @@ func New(opts Options) (*Emulator, error) {
 			e.clients[c.ClientID] = &client{Client: c, pool: p}
 		}
 	}
-	if err := e.loadKeys(); err != nil {
+	if err := e.loadKeys(opts.State); err != nil {
 		return nil, err
 	}
 	return e, nil
@@ -288,13 +288,13 @@ func New(opts Options) (*Emulator, error) {
 
 const stateFile = "cognito.json"
 
-func (e *Emulator) loadKeys() error {
+func (e *Emulator) loadKeys(dir *state.Dir) error {
 	for _, p := range e.pools {
 		for _, k := range []struct {
 			use string
 			dst *jose.Key
 		}{{"id", &p.idKey}, {"access", &p.accessKey}} {
-			signer, err := e.state.Key("cognito-"+p.cfg.ID+"-"+k.use, state.RSA)
+			signer, err := dir.Key("cognito-"+p.cfg.ID+"-"+k.use, state.RSA)
 			if err != nil {
 				return err
 			}
@@ -310,7 +310,7 @@ func (e *Emulator) save() {
 	for _, p := range e.pools {
 		data[p.cfg.ID] = p.data
 	}
-	if err := e.state.Save(stateFile, data); err != nil {
+	if err := e.saveState(data); err != nil {
 		e.logger.Error("saving the user pools", "error", err)
 	}
 }

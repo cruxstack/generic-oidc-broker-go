@@ -1,6 +1,7 @@
 package cognito
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -141,7 +142,7 @@ func (e *Emulator) discover(ctx context.Context, issuer string) (discoveryDoc, e
 		return *doc, nil
 	}
 	var fetched discoveryDoc
-	if err := e.getJSON(ctx, strings.TrimSuffix(issuer, "/")+"/.well-known/openid-configuration", "", &fetched); err != nil {
+	if err := e.fetchJSON(ctx, http.MethodGet, strings.TrimSuffix(issuer, "/")+"/.well-known/openid-configuration", "", &fetched); err != nil {
 		return discoveryDoc{}, err
 	}
 	if fetched.Issuer != issuer {
@@ -222,7 +223,7 @@ func (e *Emulator) finishFederation(ctx context.Context, f *federation, form url
 		}
 		slices.Sort(fields)
 		me := withQuery(f.endpoint.UserinfoEndpoint, url.Values{"fields": {strings.Join(fields, ",")}})
-		if err := e.getJSON(ctx, me, tokens.AccessToken, &claims); err != nil {
+		if err := e.fetchJSON(ctx, http.MethodGet, me, tokens.AccessToken, &claims); err != nil {
 			return nil, err
 		}
 	case TypeApple:
@@ -238,13 +239,8 @@ func (e *Emulator) finishFederation(ctx context.Context, f *federation, form url
 		}
 	default:
 		info := map[string]any{}
-		var err error
-		if f.idp.AttributesRequestMethod == http.MethodPost {
-			err = e.postForm(ctx, f.endpoint.UserinfoEndpoint, url.Values{"access_token": {tokens.AccessToken}}, &info)
-		} else {
-			err = e.getJSON(ctx, f.endpoint.UserinfoEndpoint, tokens.AccessToken, &info)
-		}
-		if err != nil {
+		method := cmp.Or(f.idp.AttributesRequestMethod, http.MethodGet)
+		if err := e.fetchJSON(ctx, method, f.endpoint.UserinfoEndpoint, tokens.AccessToken, &info); err != nil {
 			return nil, err
 		}
 		if info["sub"] != nil && info["sub"] != claims["sub"] {
@@ -258,7 +254,7 @@ func (e *Emulator) finishFederation(ctx context.Context, f *federation, form url
 // verifyIDToken checks an ID token's signature, audience and, for an OIDC
 // provider, issuer and nonce.
 func (e *Emulator) verifyIDToken(ctx context.Context, f *federation, raw string) (map[string]any, error) {
-	body, err := e.get(ctx, f.endpoint.JWKSURI, "")
+	body, err := e.fetch(ctx, http.MethodGet, f.endpoint.JWKSURI, "")
 	if err != nil {
 		return nil, err
 	}
@@ -348,8 +344,8 @@ func appleClientSecret(u Upstream, now time.Time) (string, error) {
 
 const maxProviderResponse = 1 << 20
 
-func (e *Emulator) get(ctx context.Context, target, bearer string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+func (e *Emulator) fetch(ctx context.Context, method, target, bearer string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, target, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -359,8 +355,8 @@ func (e *Emulator) get(ctx context.Context, target, bearer string) ([]byte, erro
 	return e.do(req)
 }
 
-func (e *Emulator) getJSON(ctx context.Context, target, bearer string, out any) error {
-	body, err := e.get(ctx, target, bearer)
+func (e *Emulator) fetchJSON(ctx context.Context, method, target, bearer string, out any) error {
+	body, err := e.fetch(ctx, method, target, bearer)
 	if err != nil {
 		return err
 	}

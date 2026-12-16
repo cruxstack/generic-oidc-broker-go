@@ -186,6 +186,83 @@ func TestSecretClients(t *testing.T) {
 	assert.Equal(t, "NotAuthorizedException", out["__type"])
 }
 
+func TestRefreshSecretHashUsesSessionUser(t *testing.T) {
+	e := newEmulator(t)
+	const clientID = "secret-client"
+	minted, err := e.Mint(MintRequest{Email: "a@example.com", ClientID: clientID})
+	require.NoError(t, err)
+	params := map[string]string{"REFRESH_TOKEN": minted.RefreshToken}
+	in := map[string]any{"ClientId": clientID, "AuthFlow": "REFRESH_TOKEN_AUTH", "AuthParameters": params}
+
+	_, out := call(t, e, "InitiateAuth", in)
+	assert.Equal(t, "NotAuthorizedException", out["__type"])
+	params["USERNAME"] = "other"
+	params["SECRET_HASH"] = secretHash("s3cret", "other", clientID)
+	_, out = call(t, e, "InitiateAuth", in)
+	assert.Equal(t, "NotAuthorizedException", out["__type"])
+
+	delete(params, "USERNAME")
+	params["SECRET_HASH"] = secretHash("s3cret", minted.Username, clientID)
+	rec, out := call(t, e, "InitiateAuth", in)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.NotEmpty(t, out["AuthenticationResult"])
+}
+
+func TestPendingEmailMustStillBeAvailable(t *testing.T) {
+	e := newEmulator(t, func(p *Pool) { p.KeepOriginalUntilVerified = true })
+	pending := func(email string) *attributeVerificationInput {
+		m, err := e.Mint(MintRequest{Email: email})
+		require.NoError(t, err)
+		rec, _ := call(t, e, "AdminUpdateUserAttributes", map[string]any{
+			"UserPoolId": testPool, "Username": m.Username,
+			"UserAttributes": []attributeType{{Name: "email", Value: "shared@example.com"}},
+		})
+		require.Equal(t, http.StatusOK, rec.Code)
+		codes, err := e.Codes(testPool, m.Username)
+		require.NoError(t, err)
+		require.Len(t, codes, 1)
+		return &attributeVerificationInput{AttributeName: "email", Code: codes[0].Code, AccessToken: m.AccessToken}
+	}
+	first, second := pending("a@example.com"), pending("b@example.com")
+	before, err := e.Users(testPool)
+	require.NoError(t, err)
+
+	rec, _ := call(t, e, "VerifyUserAttribute", first)
+	require.Equal(t, http.StatusOK, rec.Code)
+	_, out := call(t, e, "VerifyUserAttribute", second)
+	assert.Equal(t, "AliasExistsException", out["__type"])
+
+	after, err := e.Users(testPool)
+	require.NoError(t, err)
+	assert.Equal(t, "shared@example.com", after[0].Attributes["email"])
+	assert.Equal(t, "b@example.com", after[1].Attributes["email"])
+	assert.Equal(t, "a@example.com", before[0].Attributes["email"], "user snapshots must not change")
+	assert.Equal(t, "shared@example.com", before[0].Pending["email"])
+}
+
+func TestCaseSensitiveUsersHaveSeparateCodes(t *testing.T) {
+	e := newEmulator(t, func(p *Pool) {
+		p.UsernameAttributes = &[]string{}
+		p.CaseSensitive = true
+	})
+	for _, name := range []string{"Alex", "alex"} {
+		rec, _ := call(t, e, "SignUp", signUpInput{
+			ClientId: "public-client", Username: name,
+			UserAttributes: []attributeType{{Name: "email", Value: name + "@example.com"}},
+		})
+		require.Equal(t, http.StatusOK, rec.Code)
+	}
+	for _, name := range []string{"Alex", "alex"} {
+		codes, err := e.Codes(testPool, name)
+		require.NoError(t, err)
+		require.Len(t, codes, 1)
+		rec, _ := call(t, e, "ConfirmSignUp", confirmSignUpInput{
+			ClientId: "public-client", Username: name, ConfirmationCode: codes[0].Code,
+		})
+		assert.Equal(t, http.StatusOK, rec.Code)
+	}
+}
+
 func TestMapAttributes(t *testing.T) {
 	idp := IdentityProvider{Type: TypeFacebook}
 	id, attrs, err := mapAttributes(idp, map[string]any{

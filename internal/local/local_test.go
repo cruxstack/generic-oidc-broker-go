@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"crypto/tls"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -15,7 +16,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cruxstack/generic-oidc-broker/internal/local/cognito"
 	"github.com/cruxstack/generic-oidc-broker/internal/local/state"
+	"github.com/cruxstack/generic-oidc-broker/internal/mockprovider"
 )
 
 func env(vars map[string]string) func(string) string {
@@ -58,8 +61,20 @@ func TestLoadConfig(t *testing.T) {
 	cfg, err := LoadConfig(path)
 	require.NoError(t, err)
 	assert.Equal(t, "zoe", cfg.People[0].Key, "a section given replaces the default section")
+	assert.Empty(t, cfg.People[0].Email)
 	assert.Len(t, cfg.People, 1)
 	assert.Equal(t, def.Cognito, cfg.Cognito, "sections not given keep their defaults")
+
+	require.NoError(t, os.WriteFile(path, []byte(`{
+		"apps": {"github": [{"name":"web","client_id":"gh","client_secret":"secret"}]},
+		"broker": {"providers": [{"name":"github"}]},
+		"cognito": {"pools": [{"id":"us-east-1_Test","clients":[{"client_id":"custom"}]}]}
+	}`), 0o600))
+	cfg, err = LoadConfig(path)
+	require.NoError(t, err)
+	assert.Len(t, cfg.Apps, 1)
+	assert.Empty(t, cfg.Cognito.Pools[0].IdentityProviders)
+	assert.Empty(t, cfg.Cognito.Pools[0].Clients[0].IdentityProviders)
 
 	require.NoError(t, os.WriteFile(path, []byte(`{"broker": {"providers": [{"name": "twitter", "prefix_subject": false}, {"name": "github"}]}}`), 0o600))
 	cfg, err = LoadConfig(path)
@@ -80,6 +95,42 @@ func TestLoadConfig(t *testing.T) {
 		require.Error(t, err, body)
 		assert.Contains(t, err.Error(), want, body)
 	}
+}
+
+func TestResetRetiresPendingWrites(t *testing.T) {
+	settings, err := LoadSettings(env(map[string]string{"LOCAL_STATE_DIR": t.TempDir()}))
+	require.NoError(t, err)
+	cfg := DefaultConfig()
+	cfg.People = nil
+	start := func() *Local {
+		l, err := New(t.Context(), settings, cfg, slog.New(slog.DiscardHandler))
+		require.NoError(t, err)
+		return l
+	}
+	save := func(s *stack, name string) {
+		_, err := s.standins.SavePerson(mockprovider.Person{Key: name})
+		require.NoError(t, err)
+		_, err = s.cognito.Mint(cognito.MintRequest{Email: name + "@example.com"})
+		require.NoError(t, err)
+	}
+	l := start()
+	old := l.current.Load()
+	save(old, "before")
+	require.NoError(t, l.Reset(t.Context()))
+	save(l.current.Load(), "after")
+	save(old, "delayed")
+	require.NoError(t, l.Close())
+
+	restarted := start()
+	defer restarted.Close()
+	s := restarted.current.Load()
+	people := s.standins.People()
+	require.Len(t, people, 1)
+	assert.Equal(t, "after", people[0].Key)
+	users, err := s.cognito.Users(cfg.Cognito.Pools[0].ID)
+	require.NoError(t, err)
+	require.Len(t, users, 1)
+	assert.Equal(t, "after@example.com", users[0].Attributes["email"])
 }
 
 // One port serves TLS and plain HTTP.

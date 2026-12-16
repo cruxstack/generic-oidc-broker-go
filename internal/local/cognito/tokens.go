@@ -69,9 +69,9 @@ func (e *Emulator) startSession(req issueRequest) (tokens, error) {
 	return t, nil
 }
 
-// refresh issues new ID and access tokens for a refresh token. e.mu must be
-// held.
-func (e *Emulator) refresh(c *client, refreshToken string) (tokens, error) {
+// refresh checks InitiateAuth's secret hash against the session user. Other
+// endpoints authenticate the client directly and pass nil. e.mu must be held.
+func (e *Emulator) refresh(c *client, refreshToken string, secretHash *string) (tokens, error) {
 	p := c.pool
 	s, ok := p.data.Sessions[tokenHash(refreshToken)]
 	if !ok || s.ClientID != c.ClientID {
@@ -88,6 +88,15 @@ func (e *Emulator) refresh(c *client, refreshToken string) (tokens, error) {
 		return tokens{}, apiErr("NotAuthorizedException", "User is disabled.")
 	case p.revoked(s.OriginJTI):
 		return tokens{}, apiErr("NotAuthorizedException", "Refresh Token has been revoked")
+	}
+	if secretHash != nil {
+		username := u.Username
+		if p.usernameIsEmail() {
+			username = u.Attributes["sub"]
+		}
+		if err := checkSecretHash(c, username, *secretHash); err != nil {
+			return tokens{}, err
+		}
 	}
 	return e.sign(issueRequest{user: u, client: c, scope: s.Scope, oauth: s.OAuth, issuedAt: e.now()}, s)
 }

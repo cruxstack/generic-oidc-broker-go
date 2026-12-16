@@ -47,7 +47,7 @@ type codeDelivery struct {
 }
 
 func codeKey(poolID, username, purpose string) string {
-	return poolID + "|" + strings.ToLower(username) + "|" + purpose
+	return poolID + "|" + username + "|" + purpose
 }
 
 // sendCode makes a code for u, mails it to email when a mailer is set, and

@@ -140,12 +140,7 @@ func (l *Local) Serve(ctx context.Context, ln net.Listener) error {
 func (l *Local) Reset(ctx context.Context) error {
 	l.resetMu.Lock()
 	defer l.resetMu.Unlock()
-	for _, name := range []string{standinsFile, cognitoFile} {
-		if err := l.dir.Remove(name); err != nil {
-			return err
-		}
-	}
-	if err := l.dir.DeleteKeys(); err != nil {
+	if err := l.dir.Reset(standinsFile, cognitoFile); err != nil {
 		return err
 	}
 	s, err := l.build(ctx)
@@ -221,6 +216,7 @@ func (l *Local) buildStandins(key jose.Key, appleKeys map[string]jose.Key) (*moc
 	if err != nil {
 		return nil, err
 	}
+	save := l.dir.Writer(standinsFile)
 	opts := mockprovider.Options{
 		BaseURL:    l.standinsURL(),
 		People:     l.cfg.People,
@@ -228,7 +224,7 @@ func (l *Local) buildStandins(key jose.Key, appleKeys map[string]jose.Key) (*moc
 		SigningKey: key,
 		Logger:     l.logger.With("service", "standins"),
 		OnChange: func(s mockprovider.State) {
-			if err := l.dir.Save(standinsFile, s); err != nil {
+			if err := save(s); err != nil {
 				l.logger.Error("saving the stand-ins' state", "error", err)
 			}
 		},

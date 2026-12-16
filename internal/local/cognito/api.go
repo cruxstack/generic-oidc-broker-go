@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 )
 
 // The cognito-idp API uses the AWS JSON 1.1 protocol: POST / with the
@@ -90,6 +91,13 @@ func (e *Emulator) ServeAPI(w http.ResponseWriter, r *http.Request, name string)
 		e.logger.Info("unknown cognito-idp action", "action", name)
 		WriteAPIError(w, &APIError{Type: "UnknownOperationException", Message: "The local Cognito stand-in does not implement " + name + ".", Status: http.StatusBadRequest})
 		return
+	}
+	// Local mode doesn't verify IAM credentials for administrative actions.
+	if strings.HasPrefix(name, "Admin") || name == "ListUsers" {
+		if err := http.NewCrossOriginProtection().Check(r); err != nil {
+			WriteAPIError(w, &APIError{Type: "AccessDeniedException", Message: err.Error(), Status: http.StatusForbidden})
+			return
+		}
 	}
 	e.mu.Lock()
 	throttled := slices.Contains(e.throttled, name)

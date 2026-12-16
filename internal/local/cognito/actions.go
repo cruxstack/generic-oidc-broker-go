@@ -180,9 +180,9 @@ func (e *Emulator) updateAttributes(p *pool, u *User, attrs []attributeType) err
 	}
 	newEmail, changesEmail := values["email"]
 	changesEmail = changesEmail && !strings.EqualFold(newEmail, u.Attributes["email"])
-	if changesEmail && p.usernameIsEmail() {
-		if other := p.findUser(newEmail); other != nil && other != u {
-			return apiErr("AliasExistsException", "An account with the given email already exists.")
+	if changesEmail {
+		if err := p.checkEmail(u, newEmail); err != nil {
+			return err
 		}
 	}
 	verifiedNow := values["email_verified"] == "true"
@@ -206,6 +206,15 @@ func (e *Emulator) updateAttributes(p *pool, u *User, attrs []attributeType) err
 	u.Modified = e.now()
 	if changesEmail && !verifiedNow {
 		e.sendCode(p, u, newEmail, PurposeVerifyEmail)
+	}
+	return nil
+}
+
+func (p *pool) checkEmail(u *User, email string) error {
+	if p.usernameIsEmail() {
+		if other := p.findUser(email); other != nil && other != u {
+			return apiErr("AliasExistsException", "An account with the given email already exists.")
+		}
 	}
 	return nil
 }
@@ -285,6 +294,9 @@ func (e *Emulator) verifyUserAttribute(_ context.Context, in *attributeVerificat
 		return nil, err
 	}
 	if pending := t.user.Pending["email"]; pending != "" {
+		if err := t.pool.checkEmail(t.user, pending); err != nil {
+			return nil, err
+		}
 		t.user.Attributes["email"] = pending
 		delete(t.user.Pending, "email")
 	}
@@ -389,7 +401,7 @@ func (e *Emulator) getTokensFromRefreshToken(_ context.Context, in *refreshInput
 	if err != nil {
 		return nil, err
 	}
-	t, err := e.refresh(c, in.RefreshToken)
+	t, err := e.refresh(c, in.RefreshToken, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -561,10 +573,8 @@ func (e *Emulator) initiateAuth(_ context.Context, in *initiateAuthInput) (*auth
 	params := in.AuthParameters
 	switch in.AuthFlow {
 	case "REFRESH_TOKEN_AUTH", "REFRESH_TOKEN":
-		if err := checkSecretHash(c, params["USERNAME"], params["SECRET_HASH"]); c.ClientSecret != "" && params["USERNAME"] != "" && err != nil {
-			return nil, err
-		}
-		t, err := e.refresh(c, params["REFRESH_TOKEN"])
+		hash := params["SECRET_HASH"]
+		t, err := e.refresh(c, params["REFRESH_TOKEN"], &hash)
 		if err != nil {
 			return nil, err
 		}

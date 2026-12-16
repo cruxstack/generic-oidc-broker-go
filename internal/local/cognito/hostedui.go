@@ -350,7 +350,7 @@ func (e *Emulator) token(w http.ResponseWriter, r *http.Request) {
 	var issued tokens
 	var err error
 	if grant == "refresh_token" {
-		issued, err = e.refresh(c, r.PostForm.Get("refresh_token"))
+		issued, err = e.refresh(c, r.PostForm.Get("refresh_token"), nil)
 	} else {
 		issued, err = e.redeem(c, r.PostForm)
 	}

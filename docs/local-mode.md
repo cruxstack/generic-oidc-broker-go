@@ -126,6 +126,7 @@ default section; the others keep their defaults. Unknown fields are errors.
 | `clients[].*_validity_*`              | `id_token_validity_minutes`, `access_token_validity_minutes`, `refresh_token_validity_days` |
 | `identity_providers[].type`           | `Google`, `Facebook`, `SignInWithApple` (with `app`) or `OIDC` (with `broker_provider`) |
 | `identity_providers[].attribute_mapping` | Pool attribute to provider claim; `username` names the ID claim. Defaults per type |
+| `identity_providers[].attributes_request_method` | OIDC userinfo request method: `GET` (default) or `POST` |
 
 No field takes a URL: local mode derives every endpoint, so nothing can point
 at a real provider.
@@ -139,7 +140,7 @@ at a real provider.
 | JWKS                 | `{public URL}/us-east-1_LocalPool/.well-known/jwks.json`, also over plain HTTP |
 | cognito-idp API      | Endpoint `http://localhost:9443`, any region and credentials           |
 | Broker issuer        | `{public URL}/providers/{name}`                                        |
-| Browser apps         | Cognito's endpoints (`/oauth2/*`, the API, pool metadata) allow any origin; the admin routes allow none |
+| Browser apps         | Any origin can use `/oauth2/*`, pool metadata and user APIs. `/admin/`, `Admin*` and `ListUsers` are same-origin only. |
 
 ```go
 api := cognitoidentityprovider.New(cognitoidentityprovider.Options{
