@@ -137,7 +137,7 @@ func TestAuthenticate(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			p := newTestProvider(t, tt.kind, tt.userPath, fakeUpstream(t, tt.responses), true)
-			got, err := p.App("").Authenticate(context.Background(), "code", "verifier")
+			got, err := p.App("").Authenticate(context.Background(), "code", "verifier", nil)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})
@@ -148,7 +148,7 @@ func TestAuthenticate_UnprefixedSubject(t *testing.T) {
 	upstream := fakeUpstream(t, map[string]any{"/userinfo": map[string]any{"sub": "1234"}})
 	p := newTestProvider(t, "google", "/userinfo", upstream, false)
 
-	got, err := p.App("").Authenticate(context.Background(), "code", "verifier")
+	got, err := p.App("").Authenticate(context.Background(), "code", "verifier", nil)
 	require.NoError(t, err)
 	assert.Equal(t, "1234", got.Subject)
 }
@@ -168,7 +168,7 @@ func TestAuthenticate_FacebookProvesItHoldsTheAppSecret(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	p := newTestProvider(t, "facebook", "/me", upstream, false)
 
-	got, err := p.App("").Authenticate(context.Background(), "code", "")
+	got, err := p.App("").Authenticate(context.Background(), "code", "", nil)
 	require.NoError(t, err)
 	assert.Equal(t, "business-9", got.Subject)
 
@@ -196,7 +196,7 @@ func TestAuthenticate_Errors(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			p := newTestProvider(t, tt.kind, tt.userPath, fakeUpstream(t, tt.responses), true)
-			_, err := p.App("").Authenticate(context.Background(), "code", "verifier")
+			_, err := p.App("").Authenticate(context.Background(), "code", "verifier", nil)
 			assert.ErrorContains(t, err, tt.wantErr)
 		})
 	}
@@ -211,7 +211,7 @@ func TestAuthenticate_TokenEndpointError(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	p := newTestProvider(t, "google", "/userinfo", upstream, true)
 
-	_, err := p.App("").Authenticate(context.Background(), "code", "verifier")
+	_, err := p.App("").Authenticate(context.Background(), "code", "verifier", nil)
 	assert.ErrorContains(t, err, "invalid_grant")
 }
 
@@ -338,7 +338,7 @@ func TestApps_Authenticate(t *testing.T) {
 	p := newTestProviderWithApps(t, upstream)
 
 	for _, name := range []string{"alpha", "beta"} {
-		got, err := p.App(name).Authenticate(context.Background(), "code", "verifier")
+		got, err := p.App(name).Authenticate(context.Background(), "code", "verifier", nil)
 		require.NoError(t, err)
 		assert.Equal(t, "google:1234", got.Subject)
 	}

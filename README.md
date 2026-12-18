@@ -3,8 +3,9 @@
 ## What
 
 An OpenID Connect (OIDC) provider that brokers sign-in with OAuth 2.0
-providers. It wraps Twitter/X, GitHub, Google and Facebook sign-in in a
-standard OIDC interface: discovery, signed ID tokens, and a userinfo endpoint.
+providers. It wraps Twitter/X, GitHub, Google, Facebook and Sign in with Apple
+in a standard OIDC interface: discovery, signed ID tokens, and a userinfo
+endpoint.
 
 ## Why
 
@@ -159,26 +160,63 @@ others, for example `["code", "id_token", "code id_token"]`.
 | Field            | Description                                                                  |
 | ---------------- | ---------------------------------------------------------------------------- |
 | `name`           | Identifier used in URLs: letters, digits, `-` and `_`. Must be unique.       |
-| `type`           | `twitter`, `github`, `google` or `facebook`. Defaults to `name`.             |
+| `type`           | `twitter`, `github`, `google`, `facebook` or `apple`. Defaults to `name`.    |
 | `client_id`      | OAuth client ID at the provider. Required unless `apps` is set.              |
-| `client_secret`  | OAuth client secret at the provider. Required unless `apps` is set.          |
+| `client_secret`  | OAuth client secret at the provider. Required unless `apps` is set, or for Apple. |
 | `apps`           | Several OAuth apps in place of `client_id` and `client_secret` (see below).  |
 | `callback_url`   | `{APP_OIDC_ISSUER}/auth/{name}/callback`. Required.                          |
 | `auth_url`       | Overrides the authorization endpoint, for example for GitHub Enterprise.     |
 | `token_url`      | Overrides the token endpoint.                                                |
-| `user_url`       | Overrides the profile endpoint. For GitHub, emails are read from `{user_url}/emails`. |
+| `user_url`       | Overrides the profile endpoint. For GitHub, emails are read from `{user_url}/emails`; for Apple, it's Apple's signing keys. |
 | `scopes`         | Overrides the requested scopes. GitHub needs `user:email` to report emails.  |
 | `prefix_subject` | When `true` (the default), `sub` is `{name}:{id}`; when `false`, just `{id}`. |
 
 Default scopes are `tweet.read users.read` for Twitter/X, `read:user user:email`
-for GitHub, `openid profile email` for Google and `public_profile email` for
-Facebook. Twitter/X doesn't share email addresses. GitHub emails are reported as
+for GitHub, `openid profile email` for Google, `public_profile email` for
+Facebook and `name email` for Apple. Twitter/X doesn't share email addresses. GitHub emails are reported as
 verified only when GitHub has verified the account's primary address.
 
 For Facebook, `sub` is `token_for_business`, which is the same in every app of
 one Meta business. Facebook's usual user ID is different in each app. The app
 must belong to a business, or sign-in fails. Facebook doesn't say whether an
 email address is verified, so `email_verified` is always `false`.
+
+#### Sign in with Apple
+
+Apple has no client secret to copy: the broker signs a new one for each sign-in
+with a key from the Apple developer account. In place of `client_secret`, set:
+
+| Field         | Description                                                                 |
+| ------------- | --------------------------------------------------------------------------- |
+| `client_id`   | The Services ID, such as `com.example.web`.                                 |
+| `team_id`     | The developer account's Team ID.                                            |
+| `key_id`      | The ID of a key with Sign in with Apple enabled.                            |
+| `private_key` | That key's `.p8` file: a PEM PKCS #8 P-256 key. In JSON, write newlines as `\n`. |
+
+```json
+{
+  "name": "apple",
+  "client_id": "com.example.web",
+  "team_id": "ABCDE12345",
+  "key_id": "FGHIJ67890",
+  "private_key": "-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n",
+  "callback_url": "https://broker.example.com/auth/apple/callback"
+}
+```
+
+- Register the broker's domain and callback URL with the Services ID. Apple
+  requires HTTPS.
+- `sub` is Apple's user ID, the same in every app of one developer team, and
+  the ID that other Sign in with Apple clients of the team, such as Amazon
+  Cognito, know the user by. `email` may be a private relay address.
+- Apple sends the user's name only the first time they sign in to an app, and
+  never in its tokens, so later sign-ins have no `name`.
+- Apple returns users with a cross-site POST to the callback. The broker keeps
+  these sign-ins in their own cookie, `__Host-oidc_broker_post_flow`, which is
+  `SameSite=None` so that the POST carries it. That needs
+  `APP_SESSION_SECURE_COOKIE`, the default for an `https` issuer.
+- Apps may each set `team_id`, `key_id` and `private_key`, or inherit the
+  provider's.
 
 #### Several apps for one provider
 
@@ -267,6 +305,7 @@ Each provider is a separate issuer at `{APP_OIDC_ISSUER}/providers/{name}`:
 | `POST /providers/{name}/token`                               | Token endpoint           |
 | `GET`, `POST /providers/{name}/userinfo`                     | Userinfo endpoint        |
 | `GET /auth/{name}/callback`                                  | Provider callback        |
+| `POST /auth/{name}/callback`                                 | Apple's callback         |
 | `GET /health`                                                | Health check             |
 
 ### Supported features

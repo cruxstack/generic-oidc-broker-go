@@ -126,7 +126,9 @@ func newRouter(cfg *config.Config, h *handler.Handler, logger *slog.Logger) http
 		r.Get("/userinfo", h.Userinfo)
 		r.Post("/userinfo", h.Userinfo)
 	})
-	r.With(callbackLimit, h.WithProvider).Get("/auth/{provider}/callback", h.Callback)
+	callback := r.With(callbackLimit, h.WithProvider)
+	callback.Get("/auth/{provider}/callback", h.Callback)
+	callback.Post("/auth/{provider}/callback", h.Callback)
 
 	if cfg.Debug.Enabled {
 		r.Get("/debug/login", h.DebugLogin)

@@ -11,15 +11,32 @@ import (
 	"github.com/cruxstack/generic-oidc-broker/internal/token"
 )
 
-// Callback handles GET /auth/{provider}/callback, where the provider returns
-// the user after sign-in, and completes the client's authorization request.
+// maxCallbackBytes bounds the body of a callback that a provider POSTs.
+const maxCallbackBytes = 16 << 10
+
+// Callback handles /auth/{provider}/callback, where the provider returns the
+// user after sign-in, and completes the client's authorization request.
+// Providers redirect there, or with response_mode=form_post POST a form.
 func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 	p := providerFrom(r)
 	query := r.URL.Query()
+	if r.Method == http.MethodPost {
+		if !p.FormPost() {
+			w.Header().Set("Allow", http.MethodGet)
+			renderError(w, http.StatusMethodNotAllowed, "This identity provider does not return users with POST.")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxCallbackBytes)
+		if err := r.ParseForm(); err != nil {
+			renderError(w, http.StatusBadRequest, "The identity provider's response could not be read. Return to the application and try again.")
+			return
+		}
+		query = r.PostForm
+	}
 	const expired = "This sign-in has expired or was started in another browser. Return to the application and try again."
 
 	state := query.Get("state")
-	req, ok, err := h.flows.take(w, r, state)
+	req, ok, err := h.flowsFor(p).take(w, r, state)
 	if err != nil {
 		h.logger.Warn("clearing sign-in cookie", "error", err)
 	}
@@ -79,7 +96,7 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), upstreamTimeout)
 	defer cancel()
-	identity, err := app.Authenticate(ctx, code, req.ProviderVerifier)
+	identity, err := app.Authenticate(ctx, code, req.ProviderVerifier, query)
 	if err != nil {
 		h.logger.Error("provider sign-in failed", "provider", p.Name(), "app", app.Name(), "error", err)
 		reply.sendError(w, r, "server_error", "could not sign in with the identity provider")
@@ -141,6 +158,8 @@ func (h *Handler) authorizationResponse(ctx context.Context, req authorizationRe
 // not the client's, so they become server_error.
 func clientErrorFor(providerErr string) string {
 	switch providerErr {
+	case "user_cancelled_authorize": // Apple's access_denied
+		return "access_denied"
 	case "access_denied", "temporarily_unavailable",
 		// A provider's answers to the client's prompt=none (OIDC Core §3.1.2.6).
 		"interaction_required", "login_required", "account_selection_required", "consent_required":

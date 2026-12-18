@@ -13,10 +13,13 @@ import (
 
 const (
 	flowCookieName = "oidc_broker_flow"
-	// secureFlowCookieName is the cookie's name over HTTPS. Browsers only
+	// postFlowCookieName keeps sign-ins with providers that return users
+	// with a cross-site POST, which needs a SameSite=None cookie.
+	postFlowCookieName = "oidc_broker_post_flow"
+	// hostCookiePrefix is added to the names over HTTPS. Browsers only
 	// accept a __Host- cookie from the host itself, so a sibling subdomain
 	// can't plant a sign-in in the user's browser.
-	secureFlowCookieName = "__Host-" + flowCookieName
+	hostCookiePrefix = "__Host-"
 	// flowTTL is how long a user has to finish signing in at the provider.
 	flowTTL = 10 * time.Minute
 	// maxPendingFlows bounds how many sign-ins one browser can have in
@@ -37,16 +40,21 @@ var errFlowTooLarge = errors.New("the authorization request is too large for the
 // keyed by the state parameter sent to the provider, so a callback can only
 // complete a sign-in started in the same browser.
 type flowCookie struct {
-	name   string
-	codec  *securecookie.SecureCookie
-	secure bool
-	now    func() time.Time
+	name     string
+	codec    *securecookie.SecureCookie
+	secure   bool
+	sameSite http.SameSite
+	now      func() time.Time
 }
 
 // pendingFlows maps provider state values to authorization requests.
 type pendingFlows map[string]authorizationRequest
 
-func newFlowCookie(secret string, secure bool) (*flowCookie, error) {
+// newFlowCookie returns a flow cookie. A crossSite cookie reaches callbacks
+// that providers POST from their own site. Over HTTPS it is SameSite=None,
+// which browsers refuse over plain HTTP, where it stays Lax: enough when the
+// provider is on the same site, as stand-ins are.
+func newFlowCookie(secret string, secure, crossSite bool) (*flowCookie, error) {
 	hashKey, err := hkdf.Key(sha256.New, []byte(secret), nil, "oidc-broker flow cookie authentication", 32)
 	if err != nil {
 		return nil, fmt.Errorf("deriving cookie authentication key: %w", err)
@@ -61,11 +69,17 @@ func newFlowCookie(secret string, secure bool) (*flowCookie, error) {
 		// room by dropping older sign-ins.
 		MaxLength(0).
 		SetSerializer(securecookie.JSONEncoder{})
-	name := flowCookieName
-	if secure {
-		name = secureFlowCookieName
+	name, sameSite := flowCookieName, http.SameSiteLaxMode
+	if crossSite {
+		name = postFlowCookieName
+		if secure {
+			sameSite = http.SameSiteNoneMode
+		}
 	}
-	return &flowCookie{name: name, codec: codec, secure: secure, now: time.Now}, nil
+	if secure {
+		name = hostCookiePrefix + name
+	}
+	return &flowCookie{name: name, codec: codec, secure: secure, sameSite: sameSite, now: time.Now}, nil
 }
 
 // maxValueLength is the longest cookie value browsers accept.
@@ -132,8 +146,9 @@ func (f *flowCookie) save(w http.ResponseWriter, flows pendingFlows) error {
 		HttpOnly: true,
 		Secure:   f.secure,
 		// Lax lets the cookie accompany the provider's top-level redirect
-		// back to the callback.
-		SameSite: http.SameSiteLaxMode,
+		// back to the callback, and None its cross-site POST. Either way the
+		// callback's state must match a sign-in in the cookie.
+		SameSite: f.sameSite,
 	}
 	if len(flows) == 0 {
 		cookie.MaxAge = -1

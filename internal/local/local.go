@@ -179,7 +179,7 @@ func (l *Local) build(ctx context.Context) (*stack, error) {
 	if err != nil {
 		return nil, err
 	}
-	broker, err := l.buildBroker(ctx)
+	broker, err := l.buildBroker(ctx, appleKeys)
 	if err != nil {
 		return nil, err
 	}
@@ -312,7 +312,7 @@ func (l *Local) upstream(idp cognito.IdentityProvider, appleKeys map[string]jose
 	return u
 }
 
-func (l *Local) buildBroker(ctx context.Context) (*app.App, error) {
+func (l *Local) buildBroker(ctx context.Context, appleKeys map[string]jose.Key) (*app.App, error) {
 	signer, err := l.dir.Key("broker", state.RSA)
 	if err != nil {
 		return nil, err
@@ -350,13 +350,17 @@ func (l *Local) buildBroker(ctx context.Context) (*app.App, error) {
 	for _, p := range l.cfg.Broker.Providers {
 		kind := p.kind()
 		e := mockprovider.Endpoints[kind]
+		userURL := e.User
+		if kind == mockprovider.Apple {
+			userURL = e.JWKS
+		}
 		provider := config.Provider{
 			Name:          p.Name,
 			Type:          kind,
 			CallbackURL:   base + "/auth/" + p.Name + "/callback",
 			AuthURL:       l.standinsURL() + e.Authorize,
 			TokenURL:      l.standinsURL() + e.Token,
-			UserURL:       l.standinsURL() + e.User,
+			UserURL:       l.standinsURL() + userURL,
 			PrefixSubject: p.PrefixSubject,
 		}
 		names := p.Apps
@@ -367,7 +371,12 @@ func (l *Local) buildBroker(ctx context.Context) (*app.App, error) {
 		}
 		for _, name := range names {
 			a, _ := l.cfg.app(kind, name)
-			provider.Apps = append(provider.Apps, config.App{Name: a.Name, ClientID: a.ClientID, ClientSecret: a.ClientSecret})
+			app := config.App{Name: a.Name, ClientID: a.ClientID, ClientSecret: a.ClientSecret}
+			if kind == mockprovider.Apple {
+				app.TeamID, app.KeyID = a.TeamID, a.KeyID
+				app.PrivateKey = string(state.PEM(appleKeys[a.Name].Signer))
+			}
+			provider.Apps = append(provider.Apps, app)
 		}
 		cfg.Providers = append(cfg.Providers, provider)
 	}

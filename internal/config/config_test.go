@@ -1,6 +1,11 @@
 package config
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -299,4 +304,78 @@ func TestListenAddr(t *testing.T) {
 func TestProviderIssuer(t *testing.T) {
 	cfg := &Config{Issuer: "https://broker.example.com"}
 	assert.Equal(t, "https://broker.example.com/providers/github", cfg.ProviderIssuer("github"))
+}
+
+func applePEM(t *testing.T, curve elliptic.Curve) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(curve, rand.Reader)
+	require.NoError(t, err)
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}
+
+func TestValidate_Apple(t *testing.T) {
+	key := applePEM(t, elliptic.P256())
+	apple := func() Provider {
+		return Provider{
+			Name: "apple", Type: AppleType, ClientID: "com.example.web",
+			CallbackURL: "https://broker.example.com/auth/apple/callback",
+			TeamID:      "TEAM123456", KeyID: "KEY1234567", PrivateKey: key,
+		}
+	}
+	valid := validConfig(t)
+	valid.Providers = append(valid.Providers, apple())
+	require.NoError(t, valid.Validate())
+
+	withApps := apple()
+	withApps.ClientID = ""
+	withApps.Apps = []App{{Name: "web", ClientID: "com.example.web"}, {Name: "ios", ClientID: "com.example.ios", KeyID: "KEY7654321"}}
+	valid.Providers[len(valid.Providers)-1] = withApps
+	require.NoError(t, valid.Validate(), "apps inherit the provider's key")
+	apps := withApps.EffectiveApps()
+	assert.Equal(t, "KEY1234567", apps[0].KeyID)
+	assert.Equal(t, "KEY7654321", apps[1].KeyID)
+	assert.Equal(t, key, apps[1].PrivateKey)
+
+	tests := []struct {
+		name    string
+		mutate  func(*Provider)
+		wantErr string
+	}{
+		{"client secret", func(p *Provider) { p.ClientSecret = "s" }, "no fixed client_secret"},
+		{"client ID", func(p *Provider) { p.ClientID = "" }, "client_id is required"},
+		{"team ID", func(p *Provider) { p.TeamID = "" }, "team_id, key_id and private_key are required"},
+		{"key ID", func(p *Provider) { p.KeyID = "" }, "team_id, key_id and private_key are required"},
+		{"not PEM", func(p *Provider) { p.PrivateKey = "key" }, "not a PEM-encoded key"},
+		{"P-384 key", func(p *Provider) { p.PrivateKey = applePEM(t, elliptic.P384()) }, "not a P-256"},
+		{"apps with client ID", func(p *Provider) { p.Apps = []App{{Name: "web", ClientID: "x"}} }, "not both"},
+		{"app client ID", func(p *Provider) { p.ClientID, p.Apps = "", []App{{Name: "web"}} }, "apps[0]: client_id is required"},
+		{"app client secret", func(p *Provider) {
+			p.ClientID, p.Apps = "", []App{{Name: "web", ClientID: "x", ClientSecret: "s"}}
+		}, "apps[0]: apple has no fixed client_secret"},
+		{"app key", func(p *Provider) {
+			p.ClientID, p.Apps = "", []App{{Name: "web", ClientID: "x", PrivateKey: "key"}}
+		}, "apps[0]: private_key"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := validConfig(t)
+			p := apple()
+			tt.mutate(&p)
+			cfg.Providers = append(cfg.Providers, p)
+			assert.ErrorContains(t, cfg.Validate(), tt.wantErr)
+		})
+	}
+
+	t.Run("apple fields on other types", func(t *testing.T) {
+		cfg := validConfig(t)
+		cfg.Providers[0].KeyID = "KEY1234567"
+		assert.ErrorContains(t, cfg.Validate(), "only for type apple")
+
+		cfg = validConfig(t)
+		cfg.Providers[0].ClientID, cfg.Providers[0].ClientSecret = "", ""
+		cfg.Providers[0].Apps = []App{{Name: "a", ClientID: "id", ClientSecret: "s", TeamID: "T"}}
+		assert.ErrorContains(t, cfg.Validate(), "apps[0]: team_id, key_id and private_key are only for type apple")
+	})
 }

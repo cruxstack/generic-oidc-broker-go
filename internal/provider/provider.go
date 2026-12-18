@@ -1,6 +1,6 @@
 // Package provider signs users in with upstream OAuth 2.0 identity
-// providers (Twitter/X, GitHub, Google and Facebook), whose sign-in the
-// broker exposes as OpenID Connect.
+// providers (Twitter/X, GitHub, Google, Facebook and Sign in with Apple),
+// whose sign-in the broker exposes as OpenID Connect.
 package provider
 
 import (
@@ -9,9 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/lestrrat-go/jwx/v4/jwt"
 	"golang.org/x/oauth2"
 
 	"github.com/cruxstack/generic-oidc-broker/internal/config"
@@ -36,6 +39,11 @@ type access struct {
 	// providers whose requests are signed with both.
 	token     string
 	appSecret string
+	// idToken is the token response's verified ID token, for kinds with an
+	// idTokenIssuer.
+	idToken jwt.Token
+	// callback holds the parameters the provider returned the user with.
+	callback url.Values
 }
 
 // fetchUserFunc reads the signed-in user's profile.
@@ -53,14 +61,30 @@ type kind struct {
 	// reauthenticate holds the authorization parameters that make the
 	// provider ask the user to sign in again, sent for prompt=login.
 	reauthenticate map[string]string
-	fetchUser      fetchUserFunc
+	// responseMode is sent as response_mode. With formPost the provider
+	// returns the user to the callback with a cross-site POST.
+	responseMode string
+	// nonce sends a nonce, derived from the PKCE verifier, that the
+	// provider's ID token must carry.
+	nonce bool
+	// idTokenIssuer, when set, requires an ID token from this issuer in the
+	// token response, signed with a key published at the user URL.
+	idTokenIssuer string
+	// newSecret, when set, makes an app's client secret a function of time
+	// that a new secret is taken from for each token request.
+	newSecret func(config.App) (func(time.Time) (string, error), error)
+	fetchUser fetchUserFunc
 }
 
+// formPost is the response_mode that returns the user with a POST.
+const formPost = "form_post"
+
 var kinds = map[string]kind{
-	"twitter":  twitterKind,
-	"github":   githubKind,
-	"google":   googleKind,
-	"facebook": facebookKind,
+	"twitter":        twitterKind,
+	"github":         githubKind,
+	"google":         googleKind,
+	"facebook":       facebookKind,
+	config.AppleType: appleKind,
 }
 
 // Provider signs users in with one upstream provider, through one or more
@@ -73,6 +97,10 @@ type Provider struct {
 	pkce           bool
 	prompts        []string
 	reauthenticate map[string]string
+	responseMode   string
+	nonce          bool
+	idTokenIssuer  string
+	idTokenKeys    *idTokenKeys
 	userURL        string
 	fetchUser      fetchUserFunc
 	httpClient     *http.Client
@@ -83,6 +111,8 @@ type App struct {
 	name     string
 	provider *Provider
 	oauth    oauth2.Config
+	// secret, when set, returns a new client secret for each token request.
+	secret func(time.Time) (string, error)
 }
 
 // New creates a provider from its configuration. httpClient is used for all
@@ -90,7 +120,7 @@ type App struct {
 func New(cfg config.Provider, httpClient *http.Client) (*Provider, error) {
 	k, ok := kinds[cfg.Type]
 	if !ok {
-		return nil, fmt.Errorf("provider %q: unknown type %q (supported: twitter, github, google, facebook)", cfg.Name, cfg.Type)
+		return nil, fmt.Errorf("provider %q: unknown type %q (supported: twitter, github, google, facebook, apple)", cfg.Name, cfg.Type)
 	}
 
 	endpoint := k.endpoint
@@ -107,16 +137,18 @@ func New(cfg config.Provider, httpClient *http.Client) (*Provider, error) {
 		pkce:           k.pkce,
 		prompts:        k.prompts,
 		reauthenticate: k.reauthenticate,
+		responseMode:   k.responseMode,
+		nonce:          k.nonce,
+		idTokenIssuer:  k.idTokenIssuer,
 		userURL:        cmp.Or(cfg.UserURL, k.userURL),
 		fetchUser:      k.fetchUser,
 		httpClient:     httpClient,
 	}
-	apps := cfg.Apps
-	if len(apps) == 0 {
-		apps = []config.App{{ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret}}
+	if k.idTokenIssuer != "" {
+		p.idTokenKeys = newIDTokenKeys(p.userURL, httpClient)
 	}
-	for _, app := range apps {
-		p.apps = append(p.apps, &App{
+	for _, app := range cfg.EffectiveApps() {
+		a := &App{
 			name:     app.Name,
 			provider: p,
 			oauth: oauth2.Config{
@@ -126,7 +158,15 @@ func New(cfg config.Provider, httpClient *http.Client) (*Provider, error) {
 				RedirectURL:  cfg.CallbackURL,
 				Scopes:       slices.Clone(scopes),
 			},
-		})
+		}
+		if k.newSecret != nil {
+			secret, err := k.newSecret(app)
+			if err != nil {
+				return nil, fmt.Errorf("provider %q: app %q: %w", cfg.Name, app.Name, err)
+			}
+			a.secret = secret
+		}
+		p.apps = append(p.apps, a)
 	}
 	return p, nil
 }
@@ -134,6 +174,12 @@ func New(cfg config.Provider, httpClient *http.Client) (*Provider, error) {
 // Name returns the provider's configured name.
 func (p *Provider) Name() string {
 	return p.name
+}
+
+// FormPost reports whether the provider returns users to the callback with
+// a POST rather than a redirect.
+func (p *Provider) FormPost() bool {
+	return p.responseMode == formPost
 }
 
 // AppNames returns the names of the provider's apps, the default first. A
@@ -192,7 +238,19 @@ func (a *App) AuthCodeURL(state, verifier, prompt string) string {
 			opts = append(opts, oauth2.SetAuthURLParam(name, value))
 		}
 	}
+	if a.provider.responseMode != "" {
+		opts = append(opts, oauth2.SetAuthURLParam("response_mode", a.provider.responseMode))
+	}
+	if a.provider.nonce {
+		opts = append(opts, oauth2.SetAuthURLParam("nonce", nonceFor(verifier)))
+	}
 	return a.oauth.AuthCodeURL(state, opts...)
+}
+
+// nonceFor derives a sign-in's nonce from its PKCE verifier, which stays
+// secret in the flow cookie, so the nonce need not be stored as well.
+func nonceFor(verifier string) string {
+	return oauth2.S256ChallengeFromVerifier(verifier)
 }
 
 // acceptedPrompts returns the values of a space-separated prompt parameter
@@ -209,8 +267,9 @@ func (p *Provider) acceptedPrompts(prompt string) string {
 
 // Authenticate redeems the authorization code from the provider's callback,
 // which must be for a sign-in started with this app, and returns the
-// signed-in user's identity.
-func (a *App) Authenticate(ctx context.Context, code, verifier string) (token.Identity, error) {
+// signed-in user's identity. callback holds all of the callback's
+// parameters, which some providers send the user's details in.
+func (a *App) Authenticate(ctx context.Context, code, verifier string, callback url.Values) (token.Identity, error) {
 	p := a.provider
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, p.httpClient)
 
@@ -218,16 +277,41 @@ func (a *App) Authenticate(ctx context.Context, code, verifier string) (token.Id
 	if p.pkce {
 		opts = append(opts, oauth2.VerifierOption(verifier))
 	}
-	tok, err := a.oauth.Exchange(ctx, code, opts...)
+	oauthCfg := a.oauth
+	if a.secret != nil {
+		secret, err := a.secret(time.Now())
+		if err != nil {
+			return token.Identity{}, err
+		}
+		oauthCfg.ClientSecret = secret
+	}
+	tok, err := oauthCfg.Exchange(ctx, code, opts...)
 	if err != nil {
 		return token.Identity{}, fmt.Errorf("exchanging authorization code: %w", err)
 	}
 
-	u, err := p.fetchUser(ctx, access{
-		client:    a.oauth.Client(ctx, tok),
+	acc := access{
+		client:    oauthCfg.Client(ctx, tok),
 		token:     tok.AccessToken,
-		appSecret: a.oauth.ClientSecret,
-	}, p.userURL)
+		appSecret: oauthCfg.ClientSecret,
+		callback:  callback,
+	}
+	if p.idTokenKeys != nil {
+		raw, _ := tok.Extra("id_token").(string)
+		if raw == "" {
+			return token.Identity{}, errors.New("the token response has no ID token")
+		}
+		nonce := ""
+		if p.nonce {
+			nonce = nonceFor(verifier)
+		}
+		acc.idToken, err = p.idTokenKeys.verify(ctx, raw, p.idTokenIssuer, a.oauth.ClientID, nonce)
+		if err != nil {
+			return token.Identity{}, err
+		}
+	}
+
+	u, err := p.fetchUser(ctx, acc, p.userURL)
 	if err != nil {
 		return token.Identity{}, fmt.Errorf("fetching user profile: %w", err)
 	}

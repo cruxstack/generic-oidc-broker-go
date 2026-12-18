@@ -6,6 +6,11 @@
 package config
 
 import (
+	"cmp"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -107,12 +112,20 @@ func (c Client) AllowsRedirectURI(uri string) bool {
 type Provider struct {
 	// Name identifies the provider in URLs, for example "google-app1".
 	Name string `json:"name"`
-	// Type selects the implementation: "twitter", "github", "google" or
-	// "facebook". It defaults to Name.
+	// Type selects the implementation: "twitter", "github", "google",
+	// "facebook" or "apple". It defaults to Name.
 	Type         string `json:"type"`
 	ClientID     string `json:"client_id"`
 	ClientSecret string `json:"client_secret"`
 	CallbackURL  string `json:"callback_url"`
+
+	// TeamID, KeyID and PrivateKey replace ClientSecret for Sign in with
+	// Apple, whose client secrets the broker signs: the developer team's ID,
+	// and the ID and PEM private key of a key enabled for Sign in with Apple.
+	// Apps inherit them unless they set their own.
+	TeamID     string `json:"team_id"`
+	KeyID      string `json:"key_id"`
+	PrivateKey string `json:"private_key"`
 
 	// Apps replaces ClientID and ClientSecret when users sign in through
 	// several OAuth apps of one provider, such as one per brand. The apps
@@ -122,6 +135,8 @@ type Provider struct {
 	Apps []App `json:"apps"`
 
 	// AuthURL, TokenURL, UserURL and Scopes override the type's defaults.
+	// For apple, which has no profile endpoint, UserURL is where Apple
+	// publishes the keys that sign its ID tokens.
 	AuthURL  string   `json:"auth_url"`
 	TokenURL string   `json:"token_url"`
 	UserURL  string   `json:"user_url"`
@@ -138,6 +153,47 @@ type App struct {
 	Name         string `json:"name"`
 	ClientID     string `json:"client_id"`
 	ClientSecret string `json:"client_secret"`
+	// TeamID, KeyID and PrivateKey override the provider's, for apple.
+	TeamID     string `json:"team_id"`
+	KeyID      string `json:"key_id"`
+	PrivateKey string `json:"private_key"`
+}
+
+// AppleType is the provider type of Sign in with Apple.
+const AppleType = "apple"
+
+// EffectiveApps returns the provider's apps, or a single unnamed app for a
+// provider configured with one client ID. Apps inherit the provider's
+// TeamID, KeyID and PrivateKey.
+func (p Provider) EffectiveApps() []App {
+	apps := slices.Clone(p.Apps)
+	if len(apps) == 0 {
+		apps = []App{{ClientID: p.ClientID, ClientSecret: p.ClientSecret}}
+	}
+	for i := range apps {
+		apps[i].TeamID = cmp.Or(apps[i].TeamID, p.TeamID)
+		apps[i].KeyID = cmp.Or(apps[i].KeyID, p.KeyID)
+		apps[i].PrivateKey = cmp.Or(apps[i].PrivateKey, p.PrivateKey)
+	}
+	return apps
+}
+
+// SigningKey parses the app's PrivateKey: a PEM-encoded PKCS #8 P-256 key,
+// as Apple issues in .p8 files.
+func (a App) SigningKey() (*ecdsa.PrivateKey, error) {
+	block, _ := pem.Decode([]byte(a.PrivateKey))
+	if block == nil {
+		return nil, errors.New("not a PEM-encoded key")
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("not a PKCS #8 private key: %w", err)
+	}
+	key, ok := parsed.(*ecdsa.PrivateKey)
+	if !ok || key.Curve != elliptic.P256() {
+		return nil, errors.New("not a P-256 EC private key")
+	}
+	return key, nil
 }
 
 // SubjectPrefixed reports whether subjects are prefixed with the provider
@@ -372,13 +428,20 @@ func (c *Config) validateProviders() []error {
 		if p.Type == "" {
 			errs = append(errs, fmt.Errorf("%s: type is required", where))
 		}
-		switch {
-		case len(p.Apps) == 0 && (p.ClientID == "" || p.ClientSecret == ""):
-			errs = append(errs, fmt.Errorf("%s: client_id and client_secret are required", where))
-		case len(p.Apps) > 0 && (p.ClientID != "" || p.ClientSecret != ""):
-			errs = append(errs, fmt.Errorf("%s: set either client_id and client_secret or apps, not both", where))
+		if p.Type == AppleType {
+			errs = append(errs, validateApple(where, p)...)
+		} else {
+			switch {
+			case len(p.Apps) == 0 && (p.ClientID == "" || p.ClientSecret == ""):
+				errs = append(errs, fmt.Errorf("%s: client_id and client_secret are required", where))
+			case len(p.Apps) > 0 && (p.ClientID != "" || p.ClientSecret != ""):
+				errs = append(errs, fmt.Errorf("%s: set either client_id and client_secret or apps, not both", where))
+			}
+			if p.TeamID != "" || p.KeyID != "" || p.PrivateKey != "" {
+				errs = append(errs, fmt.Errorf("%s: team_id, key_id and private_key are only for type %s", where, AppleType))
+			}
 		}
-		errs = append(errs, validateApps(where, p.Apps)...)
+		errs = append(errs, validateApps(where, p.Apps, p.Type == AppleType)...)
 		if err := validateAbsoluteURL(p.CallbackURL); err != nil {
 			errs = append(errs, fmt.Errorf("%s: callback_url: %w", where, err))
 		}
@@ -396,7 +459,7 @@ func (c *Config) validateProviders() []error {
 	return errs
 }
 
-func validateApps(provider string, apps []App) []error {
+func validateApps(provider string, apps []App, apple bool) []error {
 	var errs []error
 	seen := map[string]bool{}
 	for i, app := range apps {
@@ -408,8 +471,42 @@ func validateApps(provider string, apps []App) []error {
 			errs = append(errs, fmt.Errorf("%s: duplicate name %q", where, app.Name))
 		}
 		seen[app.Name] = true
-		if app.ClientID == "" || app.ClientSecret == "" {
+		switch {
+		case apple && app.ClientID == "":
+			errs = append(errs, fmt.Errorf("%s: client_id is required", where))
+		case !apple && (app.ClientID == "" || app.ClientSecret == ""):
 			errs = append(errs, fmt.Errorf("%s: client_id and client_secret are required", where))
+		case !apple && (app.TeamID != "" || app.KeyID != "" || app.PrivateKey != ""):
+			errs = append(errs, fmt.Errorf("%s: team_id, key_id and private_key are only for type %s", where, AppleType))
+		}
+	}
+	return errs
+}
+
+// validateApple checks a Sign in with Apple provider, whose apps have no
+// client secret but a key to sign one with.
+func validateApple(where string, p Provider) []error {
+	var errs []error
+	switch {
+	case len(p.Apps) == 0 && p.ClientID == "":
+		errs = append(errs, fmt.Errorf("%s: client_id is required", where))
+	case len(p.Apps) > 0 && (p.ClientID != "" || p.ClientSecret != ""):
+		errs = append(errs, fmt.Errorf("%s: set either client_id or apps, not both", where))
+	}
+	for i, app := range p.EffectiveApps() {
+		at := where
+		if len(p.Apps) > 0 {
+			at = fmt.Sprintf("%s.apps[%d]", where, i)
+		}
+		if app.ClientSecret != "" {
+			errs = append(errs, fmt.Errorf("%s: %s has no fixed client_secret; set team_id, key_id and private_key", at, AppleType))
+		}
+		if app.TeamID == "" || app.KeyID == "" || app.PrivateKey == "" {
+			errs = append(errs, fmt.Errorf("%s: team_id, key_id and private_key are required", at))
+			continue
+		}
+		if _, err := app.SigningKey(); err != nil {
+			errs = append(errs, fmt.Errorf("%s: private_key: %w", at, err))
 		}
 	}
 	return errs

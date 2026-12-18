@@ -128,8 +128,9 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 
 	state, verifier := rand.Text(), oauth2.GenerateVerifier()
 	req.ProviderVerifier = verifier
-	req.CreatedAt = h.flows.now()
-	if err := h.flows.add(w, r, state, req); errors.Is(err, errFlowTooLarge) {
+	flows := h.flowsFor(p)
+	req.CreatedAt = flows.now()
+	if err := flows.add(w, r, state, req); errors.Is(err, errFlowTooLarge) {
 		reply.sendError(w, r, "invalid_request", "the authorization request is too large")
 		return
 	} else if err != nil {
