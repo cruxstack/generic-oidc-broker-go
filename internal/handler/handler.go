@@ -47,11 +47,13 @@ const (
 
 // Handler serves the broker's endpoints.
 type Handler struct {
-	cfg          *config.Config
-	providers    *provider.Registry
-	tokens       *token.Service
-	codes        store.AuthCodes
-	flows        *flowCookie
+	cfg       *config.Config
+	providers *provider.Registry
+	tokens    *token.Service
+	codes     store.AuthCodes
+	flows     *flowCookie
+	// postFlows keeps sign-ins with providers that POST to the callback.
+	postFlows    *flowCookie
 	authFailures *middleware.Limiter
 	// tokenFailures limits invalid access tokens at the userinfo endpoint.
 	tokenFailures *middleware.Limiter
@@ -72,7 +74,11 @@ func WithHTTPClient(c *http.Client) Option {
 
 // New returns a Handler. cfg must be valid.
 func New(cfg *config.Config, providers *provider.Registry, tokens *token.Service, codes store.AuthCodes, logger *slog.Logger, opts ...Option) (*Handler, error) {
-	flows, err := newFlowCookie(cfg.SessionSecret, cfg.SessionSecureCookie)
+	flows, err := newFlowCookie(cfg.SessionSecret, cfg.SessionSecureCookie, false)
+	if err != nil {
+		return nil, err
+	}
+	postFlows, err := newFlowCookie(cfg.SessionSecret, cfg.SessionSecureCookie, true)
 	if err != nil {
 		return nil, err
 	}
@@ -82,6 +88,7 @@ func New(cfg *config.Config, providers *provider.Registry, tokens *token.Service
 		tokens:        tokens,
 		codes:         codes,
 		flows:         flows,
+		postFlows:     postFlows,
 		authFailures:  middleware.NewLimiter(maxClientAuthFailures, clientAuthFailureWindow),
 		tokenFailures: middleware.NewLimiter(maxInvalidAccessTokens, invalidAccessTokenWindow),
 		logger:        logger,
@@ -91,6 +98,14 @@ func New(cfg *config.Config, providers *provider.Registry, tokens *token.Service
 		opt(h)
 	}
 	return h, nil
+}
+
+// flowsFor returns the cookie that keeps sign-ins with p.
+func (h *Handler) flowsFor(p *provider.Provider) *flowCookie {
+	if p.FormPost() {
+		return h.postFlows
+	}
+	return h.flows
 }
 
 // Health handles GET /health.

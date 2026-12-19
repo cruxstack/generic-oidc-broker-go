@@ -4,6 +4,8 @@ package testutil
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -24,6 +26,8 @@ import (
 
 	"github.com/cruxstack/generic-oidc-broker/internal/app"
 	"github.com/cruxstack/generic-oidc-broker/internal/config"
+	"github.com/cruxstack/generic-oidc-broker/internal/local/jose"
+	"github.com/cruxstack/generic-oidc-broker/internal/local/state"
 	"github.com/cruxstack/generic-oidc-broker/internal/mockprovider"
 )
 
@@ -35,8 +39,9 @@ const (
 
 // Server is a running broker whose providers are all backed by one mock
 // provider. Its providers are "twitter", "github", "google", "twitter-raw",
-// a Twitter provider with unprefixed subjects, and "google-apps" and
-// "facebook", which each have the apps "alpha" (the default) and "beta".
+// a Twitter provider with unprefixed subjects, "google-apps" and
+// "facebook", which each have the apps "alpha" (the default) and "beta",
+// and "apple", whose app the mock checks the client secrets of.
 type Server struct {
 	// URL is the broker's base URL, which is also its issuer.
 	URL    string
@@ -51,18 +56,35 @@ type Option func(*config.Config)
 func NewServer(t testing.TB, opts ...Option) *Server {
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
+	broker := httptest.NewUnstartedServer(nil)
+	base := "http://" + broker.Listener.Addr().String()
 
+	appleKey := jose.Key{ID: AppleKeyID, Signer: appleClientKey()}
+	appleKeys, err := jose.KeySet(appleKey)
+	require.NoError(t, err)
 	mock := httptest.NewUnstartedServer(nil)
 	mock.Config.Handler = mockprovider.New(mockprovider.Options{
 		BaseURL: "http://" + mock.Listener.Addr().String(),
 		People:  People,
-		Logger:  logger,
+		Apps: map[string][]mockprovider.App{mockprovider.Apple: {{
+			Name:             "web",
+			ClientID:         "apple-client",
+			TeamID:           AppleTeamID,
+			KeyID:            AppleKeyID,
+			RedirectURIs:     []string{base + "/auth/apple/callback"},
+			ClientSecretKeys: appleKeys,
+		}}},
+		Logger: logger,
 	}).Handler()
 	mock.Start()
 	t.Cleanup(mock.Close)
 
-	broker := httptest.NewUnstartedServer(nil)
-	base := "http://" + broker.Listener.Addr().String()
+	apple := mockProviderConfig("apple", "apple", base, mock.URL)
+	apple.ClientSecret = ""
+	apple.UserURL = mock.URL + mockprovider.Endpoints[mockprovider.Apple].JWKS
+	apple.TeamID, apple.KeyID = AppleTeamID, AppleKeyID
+	apple.PrivateKey = string(state.PEM(appleKey.Signer))
+
 	unprefixed := false
 	cfg := &config.Config{
 		Port:   3000,
@@ -80,6 +102,7 @@ func NewServer(t testing.TB, opts ...Option) *Server {
 			mockProviderConfig("twitter-raw", "twitter", base, mock.URL),
 			withApps(mockProviderConfig("google-apps", "google", base, mock.URL), "alpha", "beta"),
 			withApps(mockProviderConfig("facebook", "facebook", base, mock.URL), "alpha", "beta"),
+			apple,
 		},
 		SigningKeyID:  "test-key",
 		SigningKeyPEM: signingKeyPEM(t),
@@ -115,15 +138,37 @@ var People = []mockprovider.Person{
 	{Key: "charlie", ID: "1003", Name: "Charlie Dev", Username: "charlie_dev", Email: "charlie@example.com", EmailVerified: new(false), Picture: "https://example.com/avatars/charlie.png"},
 }
 
-// FacebookBusinessToken returns the token_for_business of the person with
-// key, which the mock gives every app.
-func FacebookBusinessToken(key string) string {
+// AppleTeamID and AppleKeyID identify the Apple app's developer team and
+// the key that signs its client secrets.
+const (
+	AppleTeamID = "TEAMTEST01"
+	AppleKeyID  = "KEYTEST001"
+)
+
+// AppleSubject returns Apple's ID for the person with key.
+func AppleSubject(key string) string {
+	return mockprovider.AppleSub(person(key), AppleTeamID)
+}
+
+// AppleRelayEmail returns the private relay address Apple gives the person
+// with key.
+func AppleRelayEmail(key string) string {
+	return mockprovider.AppleRelayEmail(person(key), AppleTeamID)
+}
+
+func person(key string) mockprovider.Person {
 	for _, p := range People {
 		if p.Key == key {
-			return mockprovider.FacebookBusinessToken(p, "")
+			return p
 		}
 	}
 	panic("no test person " + key)
+}
+
+// FacebookBusinessToken returns the token_for_business of the person with
+// key, which the mock gives every app.
+func FacebookBusinessToken(key string) string {
+	return mockprovider.FacebookBusinessToken(person(key), "")
 }
 
 // mockProviderConfig configures provider name of type kind to use the mock.
@@ -150,6 +195,16 @@ func withApps(p config.Provider, names ...string) config.Provider {
 	}
 	return p
 }
+
+// appleClientKey returns the key that signs the Apple app's client secrets,
+// shared by all tests.
+var appleClientKey = sync.OnceValue(func() *ecdsa.PrivateKey {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	return key
+})
 
 // signingKeyPEM returns an RSA key shared by all tests, since generating one
 // is slow.

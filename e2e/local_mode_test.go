@@ -191,6 +191,43 @@ func TestLocal_FacebookAppsThroughTheBroker(t *testing.T) {
 	assert.Contains(t, lookup.Text, alice["web"].TokenForBusiness)
 }
 
+// Sign in with Apple through the broker gives users the ID that Cognito's
+// own Apple federation knows them by, so they can move from one to the
+// other.
+func TestLocal_AppleThroughTheBroker(t *testing.T) {
+	const clientID, secret = "local-test-app", "local-test-app-secret-of-32-chars-or-more"
+	l := testutil.NewLocal(t, func(_ *local.Settings, cfg *local.Config) {
+		cfg.Broker.Clients = []config.Client{{ClientID: clientID, ClientSecret: secret, RedirectURIs: []string{testutil.LocalCallback}}}
+	})
+
+	pkce := testutil.NewPKCE()
+	params := url.Values{
+		"client_id": {clientID}, "redirect_uri": {testutil.LocalCallback}, "response_type": {"code"},
+		"scope": {"openid email profile"}, "state": {"s"},
+		"code_challenge": {pkce.Challenge}, "code_challenge_method": {"S256"},
+	}
+	resp := l.SignIn(l.Browser(), l.URL+"/providers/apple/authorize?"+params.Encode(), url.Values{"person": {"alice"}})
+	require.Equal(t, http.StatusFound, resp.StatusCode, resp.Text)
+	token := l.Browser().PostForm(l.URL+"/providers/apple/token", url.Values{
+		"grant_type": {"authorization_code"}, "code": {resp.Location().Query().Get("code")},
+		"redirect_uri": {testutil.LocalCallback}, "client_id": {clientID}, "client_secret": {secret}, "code_verifier": {pkce.Verifier},
+	})
+	require.Equal(t, http.StatusOK, token.StatusCode, token.Text)
+	var body struct {
+		IDToken string `json:"id_token"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(token.Text), &body))
+	brokered := testutil.Claims(t, body.IDToken)
+	assert.NotEmpty(t, brokered["name"])
+	assert.NotEmpty(t, brokered["email"])
+
+	_, native := l.Verify(l.SignInTokens("SignInWithApple", "alice").IDToken)
+	identities, ok := native["identities"].([]any)
+	require.True(t, ok, "identities: %v", native["identities"])
+	require.Len(t, identities, 1)
+	assert.Equal(t, "apple:"+identities[0].(map[string]any)["userId"].(string), brokered["sub"])
+}
+
 // With prefix_subject off, a broker provider passes on the provider's own
 // user ID, and Cognito's username for it carries no "name:" prefix.
 func TestLocal_BrokerSubjectWithoutPrefix(t *testing.T) {

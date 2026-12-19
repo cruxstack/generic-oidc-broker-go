@@ -200,7 +200,7 @@ func requestWithCookies(rec *httptest.ResponseRecorder) *http.Request {
 
 func newTestFlowCookie(t *testing.T) (*flowCookie, *time.Time) {
 	t.Helper()
-	f, err := newFlowCookie(strings.Repeat("s", 32), true)
+	f, err := newFlowCookie(strings.Repeat("s", 32), true, false)
 	require.NoError(t, err)
 	now := time.Now()
 	f.now = func() time.Time { return now }
@@ -326,7 +326,7 @@ func TestFlowCookie_IgnoresOversizedCookies(t *testing.T) {
 // Browsers reject __Host- cookies that aren't Secure, so plain HTTP, used
 // in development, keeps the unprefixed name.
 func TestFlowCookie_InsecureName(t *testing.T) {
-	f, err := newFlowCookie(strings.Repeat("s", 32), false)
+	f, err := newFlowCookie(strings.Repeat("s", 32), false, false)
 	require.NoError(t, err)
 	rec := httptest.NewRecorder()
 	require.NoError(t, f.add(rec, httptest.NewRequest(http.MethodGet, "/", nil), "s", authorizationRequest{CreatedAt: time.Now()}))
@@ -349,7 +349,7 @@ func TestFlowCookie_IgnoresUntrustedCookies(t *testing.T) {
 	tampered.AddCookie(cookie)
 	assert.Empty(t, f.load(tampered), "tampered cookie")
 
-	other, err := newFlowCookie(strings.Repeat("o", 32), true)
+	other, err := newFlowCookie(strings.Repeat("o", 32), true, false)
 	require.NoError(t, err)
 	assert.Empty(t, other.load(requestWithCookies(rec)), "cookie made with another secret")
 

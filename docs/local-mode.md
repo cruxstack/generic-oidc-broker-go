@@ -66,7 +66,7 @@ LOCAL_TLS_CERT_FILE=.local/cert.pem LOCAL_TLS_KEY_FILE=.local/key.pem make local
 | App client          | `local-web-client`, public, every scope, identity providers `COGNITO`, `Google`, `Facebook`, `SignInWithApple`, `Twitter` |
 | Callback URLs       | Any loopback URL (`localhost`, `127.0.0.1`, `[::1]`), for every client        |
 | Cognito IdPs        | `Google`, `Facebook`, `SignInWithApple` (stand-ins); `Twitter` (OIDC, the broker's `twitter`) |
-| Broker providers    | `twitter`, `github`, `google`, `facebook` at `{public URL}/providers/{name}`  |
+| Broker providers    | `twitter`, `github`, `google`, `facebook`, `apple` at `{public URL}/providers/{name}` |
 | People              | `alice`, `bob`, `carol` at `example.com`; `carol` has no email at Facebook   |
 | Stand-in apps       | One `web` app each; Facebook also `mobile`, both in business `example`        |
 | Built-in clients    | Broker `local-cognito` (Cognito's OIDC IdPs) and `local-debug`; Cognito `local-debug-client` on the first pool |
@@ -115,7 +115,7 @@ default section; the others keep their defaults. Unknown fields are errors.
 | `people[].emails`                     | Per-provider email; `""` means none there                            |
 | `people[].id`                         | Fixed ID at Google, X and GitHub                                      |
 | `apps.{provider}[]`                   | `google`, `facebook`, `apple`, `twitter`, `github`; first app is the default |
-| `broker.providers[].type`             | `twitter`, `github`, `google` or `facebook`; defaults to `name`      |
+| `broker.providers[].type`             | `twitter`, `github`, `google`, `facebook` or `apple`; defaults to `name` |
 | `broker.providers[].apps`             | Stand-in apps to use; defaults to all of the type                    |
 | `broker.providers[].prefix_subject`   | `false` makes `sub` the provider's own user ID instead of `name:id`  |
 | `cognito.pools[].username_attributes` | `["email"]` (default) or `[]` for plain usernames                    |

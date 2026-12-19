@@ -36,7 +36,8 @@ type Broker struct {
 // BrokerProvider is a broker provider backed by a stand-in.
 type BrokerProvider struct {
 	Name string `json:"name"`
-	// Type is twitter, github, google or facebook. It defaults to Name.
+	// Type is twitter, github, google, facebook or apple. It defaults to
+	// Name.
 	Type string `json:"type,omitempty"`
 	// Apps names the stand-in apps to sign in with; the first is the
 	// default. It defaults to every app of the type.
@@ -70,7 +71,7 @@ func DefaultConfig() Config {
 			mockprovider.GitHub:  {{Name: "web", ClientID: "local-github-client", ClientSecret: "local-github-secret-not-for-production"}},
 		},
 		Broker: Broker{Providers: []BrokerProvider{
-			{Name: "twitter"}, {Name: "github"}, {Name: "google"}, {Name: "facebook"},
+			{Name: "twitter"}, {Name: "github"}, {Name: "google"}, {Name: "facebook"}, {Name: "apple"},
 		}},
 		Cognito: Cognito{Pools: []cognito.Pool{{
 			ID: "us-east-1_LocalPool",
@@ -142,7 +143,7 @@ var cognitoProviderApps = map[string]string{
 	cognito.TypeApple:    mockprovider.Apple,
 }
 
-var brokerTypes = []string{mockprovider.Twitter, mockprovider.GitHub, mockprovider.Google, mockprovider.Facebook}
+var brokerTypes = []string{mockprovider.Twitter, mockprovider.GitHub, mockprovider.Google, mockprovider.Facebook, mockprovider.Apple}
 
 // Validate reports problems that would stop local mode from starting.
 func (c Config) Validate() error {
@@ -205,7 +206,7 @@ func (c Config) Validate() error {
 			switch {
 			case !ok:
 				fail("%s: apps.%s has no app named %q", where, kind, name)
-			case a.ClientSecret == "":
+			case kind != mockprovider.Apple && a.ClientSecret == "":
 				fail("%s: the broker needs a client_secret for app %q", where, name)
 			}
 		}
